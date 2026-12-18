@@ -1,0 +1,12 @@
+.DS_Store
+/dist/
+/stage/
+/bench/koreader/
+/bench/work/
+*.log
+.idea/
+.vscode/
+*.swp
+*~
+.env
+__pycache__/
