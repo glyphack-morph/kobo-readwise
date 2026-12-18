@@ -142,13 +142,31 @@ T.case("unreadable device side and a note changed in Reader: hold, refetch", fun
         { { op = "hold", id = "r1", reason = "unreadable", refetch = true } })
 end)
 
-T.case("every linked highlight missing: hold unless confirmed", function()
+T.case("every linked highlight missing from a sidecar with the mark: all deleted", function()
     local known = { r1 = placed("Hello", "n"), r2 = placed("Other", nil), r3 = { text = "P", state = "pending" } }
-    local a = plan(known, {}, nil)
-    T.eq(ops(a), "hold:r1 hold:r2")
-    T.eq(a[1].reason, "all_missing")
-    T.eq(ops(plan(known, {}, nil, { allow_all_deletes = true })), "delete_there:r1 delete_there:r2")
-    T.eq(ops(plan({ r1 = placed("Hello") }, {}, nil)), "delete_there:r1", "a single one is deleted")
+    T.eq(ops(plan(known, {}, nil)), "delete_there:r1 delete_there:r2")
+    T.eq(ops(plan(known, {}, nil, { lost = false })), "delete_there:r1 delete_there:r2")
+end)
+
+T.case("lost sidecar (no linked mark): placed highlights are placed again, never deleted", function()
+    local known = { r1 = placed("Hello", "n"), r2 = placed("Other", nil), r3 = { text = "P", state = "pending" },
+        r4 = { text = "Gone", state = "gone" } }
+    local a = plan(known, {}, { { id = "r2", text = "Other text", note = "fresh", offset = 77 } }, { lost = true })
+    T.same(a, {
+        { op = "import", id = "r1", text = "Hello", note = "n", offset = 10 },
+        { op = "import", id = "r2", text = "Other text", note = "fresh", offset = 77 },
+        { op = "forget", id = "r4" },
+    }, "from the record, or from Reader when fetched; gone is still forgotten")
+end)
+
+T.case("lost sidecar: highlights the device has are compared as usual", function()
+    local known = { r1 = placed("Hello", "n"), r2 = placed("Other", nil) }
+    local a = plan(known, { { key = "k1", rw_id = "r1", text = "Hello", note = "mine" } }, nil, { lost = true })
+    T.same(a, {
+        { op = "send_note", id = "r1", key = "k1", keys = {}, note = "mine" },
+        { op = "import", id = "r2", text = "Other", offset = 10 },
+    })
+    T.same(plan(known, nil, nil, { lost = true }), {}, "an unreadable side still does nothing")
 end)
 
 T.case("import what Reader has and the device does not", function()

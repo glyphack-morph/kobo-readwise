@@ -13,6 +13,10 @@ to the network or to KOReader; the sync engine carries the actions out.
          offset }, ... }, or nil when nothing was fetched. A fetch only
          returns highlights changed since the cursor, so absence from it
          never means deleted, it means "not changed since".
+  lost   true when `here` was read but the sidecar does not carry the
+         linked mark (Kodoc.read's linked is false): it is not the sidecar
+         the links were written into (KOReader's Reset was used), so a
+         placed highlight missing from it was not deleted by the owner.
 
 Notes are compared after trimming, nil and "" being the same. A note is
 decided three ways against the agreed one: only one side changed it, that
@@ -52,21 +56,19 @@ Actions, in this order (sync carries them out in order):
   { op = "delete_there", id }
       it was placed and linked, and the owner deleted it on the device;
       after Reader confirms (a 404 counts), remove the record. Only when
-      `here` is a real list.
+      `here` is a real list and not `lost`.
   { op = "import", id, text, note, offset }
       Reader has it, the device does not and never had it: store it as
       pending and place it when the book is open. Also when the owner
       deleted it on the device but the note was changed in Reader since:
-      the newer note is kept and the highlight comes back.
+      the newer note is kept and the highlight comes back. And for every
+      placed highlight missing from a `lost` sidecar: it is placed again
+      (text, note and offset from Reader when fetched, else the record).
   { op = "hold", id, reason, refetch }
       nothing can be done safely now; tell the owner. reason
       "unreadable": Reader changed the note but KOReader's side could not
       be read; refetch = true: do not advance the highlights cursor, or
-      the change would never be fetched again. reason "all_missing":
-      every linked highlight of the document is missing on the device
-      (at least Highlights.ALL_MISSING_MIN), which looks more like a lost
-      sidecar than the owner deleting them; nothing is deleted in Reader
-      unless plan is called with allow_all_deletes = true.
+      the change would never be fetched again.
   { op = "forget", id }
       the record of a highlight Reader no longer has ("gone"), which the
       owner has now deleted on the device too: remove the record.
@@ -79,10 +81,6 @@ is never imported again.
 local Placement = require("koboreadwise.placement")
 
 local Highlights = {}
-
--- From this many linked highlights all missing at once, deleting them in
--- Reader waits for the owner's confirmation.
-Highlights.ALL_MISSING_MIN = 2
 
 local function clean(note)
     if type(note) ~= "string" then
@@ -186,7 +184,7 @@ local function sorted_keys(...)
 end
 
 --[[
-Highlights.plan{ known, here, there, allow_all_deletes } -> list of
+Highlights.plan{ known, here, there, lost } -> list of
 actions (see the top). known may be nil (no highlights recorded).
 ]]
 function Highlights.plan(args)
@@ -276,7 +274,6 @@ function Highlights.plan(args)
             text = text, offset = offset, note = note }
     end
 
-    local missing_placed, placed_count = {}, 0
     for _, id in ipairs(sorted_keys(known, groups, there)) do
         local K, G, R = known[id], groups[id] or {}, there[id]
         local on_device = #G > 0
@@ -297,7 +294,6 @@ function Highlights.plan(args)
                 imports[#imports + 1] = { op = "import", id = id, text = R.text, note = R.note, offset = R.offset }
             end
         elseif K.state == "placed" then
-            placed_count = placed_count + 1
             if on_device then
                 if to_link[id] then
                     link(id, G, K.text, K.offset, K.note)
@@ -307,12 +303,17 @@ function Highlights.plan(args)
                 if R and clean(R.note) ~= clean(K.note) then
                     holds[#holds + 1] = { op = "hold", id = id, reason = "unreadable", refetch = true }
                 end
+            elseif args.lost then
+                -- Not in a sidecar that never held the link: place it again.
+                local from = R or K
+                imports[#imports + 1] = { op = "import", id = id, text = from.text, note = from.note,
+                    offset = from.offset }
             elseif R and clean(R.note) ~= clean(K.note) then
                 -- Deleted on the device, note changed in Reader since:
                 -- keep the newer note.
                 imports[#imports + 1] = { op = "import", id = id, text = R.text, note = R.note, offset = R.offset }
             else
-                missing_placed[#missing_placed + 1] = id
+                deletes[#deletes + 1] = { op = "delete_there", id = id }
             end
         elseif K.state == "gone" then
             if on_device then
@@ -334,17 +335,6 @@ function Highlights.plan(args)
             elseif R and clean(R.note) ~= clean(K.note) then
                 notes[#notes + 1] = { op = "take_note", id = id, key = nil, keys = {}, note = R.note }
             end
-        end
-    end
-
-    if #missing_placed >= Highlights.ALL_MISSING_MIN and #missing_placed == placed_count
-            and not args.allow_all_deletes then
-        for _, id in ipairs(missing_placed) do
-            holds[#holds + 1] = { op = "hold", id = id, reason = "all_missing", refetch = false }
-        end
-    else
-        for _, id in ipairs(missing_placed) do
-            deletes[#deletes + 1] = { op = "delete_there", id = id }
         end
     end
 

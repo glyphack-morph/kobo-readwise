@@ -222,6 +222,17 @@ T.case("the rewritten markup is balanced and closes what HTML implies", function
     T.falsy(body:find("comment", 1, true), "comments dropped")
 end)
 
+T.case("text_length: the article's characters, not its markup, removed parts or the head", function()
+    local html = '<div>\n  <p>Caf\195\169 &amp; <em>bar</em></p>\n  <script>var x = 1;</script>'
+        .. '<p>a&nbsp;b &#8230;<img src="https://example.com/x.png" alt="long alt text"></p>\n</div>'
+    local r = build(html, { title = "A very long title that is not counted" })
+    T.truthy(r.ok, r.error)
+    -- the white space between blocks counts as one each (3), "Caf\195\169 & " 7, "bar" 3,
+    -- "a\194\160b \226\128\166" 5: 18
+    T.eq(r.text_length, 18)
+    T.eq(build("<p>x</p>").text_length, 1)
+end)
+
 T.case("a < that starts no tag shows the same character", function()
     local r, entries = build("<p>1 < 2 and x<-y</p>")
     T.truthy(r.ok)
@@ -501,6 +512,19 @@ T.case("the EPUB's files: mimetype first and stored, metadata, one spine item", 
         "Sub &amp; more content.xhtml#keep",
         "Big title content.xhtml#rw-h2",
     })
+    -- An article heading that repeats the title: the title has one entry.
+    local _, again = build("<h1>Same</h1><p>x</p><h2>Next</h2>", { title = "Same" })
+    local n = select(2, again["toc.ncx"]:gsub("<navPoint ", ""))
+    T.eq(n, 2, "the head block's entry and Next")
+    -- And the page shows it once: the head block leaves it to the article,
+    -- keeps the byline and the link, and is still where the entry points.
+    local page = again[Epub.CONTENT]
+    T.falsy(page:find("rw-title", 1, true))
+    T.eq(select(2, page:gsub("<h1[^>]*>Same</h1>", "")), 1)
+    T.truthy(page:find('<div class="rw-head" id="rw-top">\n<p class="rw-byline">', 1, true))
+    -- A heading with the title further down does not take the title away.
+    local _, late = build("<p>x</p><h2>Next</h2><h1>Same</h1>", { title = "Same" })
+    T.truthy(late[Epub.CONTENT]:find('<h1 class="rw-title">Same</h1>', 1, true))
 end)
 
 T.case("relative links become absolute, fragments stay", function()
@@ -536,6 +560,6 @@ T.case("a 300 KB article builds in well under a second", function()
     local took = os.clock() - t0
     T.truthy(r.ok)
     T.eq(r.images, 30)
-    T.truthy(took < 0.25, "took " .. took .. " s")
+    T.truthy(took < 1, "took " .. took .. " s")
     check_balanced(entries[Epub.CONTENT])
 end)

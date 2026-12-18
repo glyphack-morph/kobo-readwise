@@ -158,7 +158,10 @@ local function open_ui(e, annotations)
         getHighlightChapter = function() return "Chapter Two" end,
         writePdfAnnotation = function() ui.pdf_written = true end,
     }
-    ui.doc_settings = { readSetting = function(_, k) if k == "summary" then return { status = "reading" } end end }
+    -- ReaderUI.doc_settings (docsettings.lua readSetting / saveSetting)
+    ui.doc_settings = { data = { summary = { status = "reading" } } }
+    function ui.doc_settings:readSetting(k) return self.data[k] end
+    function ui.doc_settings:saveSetting(k, v) self.data[k] = v end
     function ui:saveSettings() self.saved = self.saved + 1 end
     return ui
 end
@@ -202,7 +205,7 @@ end))
 
 T.case("read: a closed book never opened is not known", with_env(function()
     local r = Kodoc.read(nil, BOOK)
-    T.same(r, { ok = true, open = false, known = false, highlights = {}, finished = false })
+    T.same(r, { ok = true, open = false, known = false, linked = false, highlights = {}, finished = false })
 end))
 
 T.case("read: an empty sidecar counts as none", with_env(function(e)
@@ -225,6 +228,9 @@ T.case("read: a closed book from its sidecar", with_env(function(e)
     T.eq(r.pages, 40)
     T.eq(r.finished, false)
     T.eq(r.last_read, 1234)
+    T.eq(r.linked, false, "no mark in this sidecar")
+    e.files[SIDECAR] = sidecar({ koboreadwise_linked = true })
+    T.eq(Kodoc.read(nil, BOOK).linked, true)
 end))
 
 T.case("read: finished, no position yet", with_env(function(e)
@@ -261,6 +267,9 @@ T.case("read: the open book, live", with_env(function(e)
     T.eq(r.pages, 20)
     T.eq(r.finished, false)
     T.eq(r.last_read, 5000)
+    T.eq(r.linked, false)
+    ui.doc_settings.data.koboreadwise_linked = true
+    T.eq(Kodoc.read(ui, BOOK).linked, true)
 end))
 
 T.case("link: open book, in memory, no event", with_env(function(e)
@@ -269,6 +278,7 @@ T.case("link: open book, in memory, no event", with_env(function(e)
     T.truthy(r.ok)
     T.eq(ui.annotation.annotations[2].rw_id, "r2")
     T.eq(#ui.events, 0)
+    T.eq(ui.doc_settings.data.koboreadwise_linked, true, "the linked mark")
     T.eq(Kodoc.link(ui, BOOK, "nope", "r3").kind, "not_found")
     Kodoc.save(ui, BOOK)
     T.eq(ui.saved, 1)
@@ -284,6 +294,8 @@ T.case("link: closed book, written to the sidecar, modification time kept", with
     T.eq(e.files[SIDECAR].annotations[2].text, "in One", "the bookmark is untouched")
     T.eq(e.files[SIDECAR].annotations[3].datetime_updated, nil, "linking is not an edit")
     T.eq(e.mtimes[SIDECAR], 1234)
+    T.eq(e.files[SIDECAR].koboreadwise_linked, true, "the linked mark, in the same write")
+    T.eq(Kodoc.read(nil, BOOK).linked, true)
     T.same(e.booklist, { BOOK }, "the file browser's cache is reset")
 end))
 
@@ -294,6 +306,7 @@ T.case("link: closed book failures", with_env(function(e)
     T.eq(e.files[SIDECAR], "garbage")
     e.files[SIDECAR] = sidecar()
     T.eq(Kodoc.link(nil, BOOK, "nope", "r2").kind, "not_found")
+    T.eq(e.files[SIDECAR].koboreadwise_linked, nil, "no mark when nothing was linked")
     e.flush_fails = true
     T.eq(Kodoc.link(nil, BOOK, Kodoc.key(B), "r2").kind, "write")
 end))
@@ -344,6 +357,7 @@ T.case("set_note: closed book", with_env(function(e)
     e.files[SIDECAR] = sidecar()
     local r = Kodoc.set_note(nil, BOOK, Kodoc.key(B), "from Reader")
     T.same(r, { ok = true, changed = true })
+    T.eq(e.files[SIDECAR].koboreadwise_linked, nil, "a note is not a link")
     T.eq(e.files[SIDECAR].annotations[3].note, "from Reader")
     T.eq(e.files[SIDECAR].annotations[3].datetime_updated, "2026-12-18 10:00:00")
     Kodoc.set_note(nil, BOOK, Kodoc.key(A), nil)
@@ -372,6 +386,7 @@ T.case("add: drawn like a highlight the owner made", with_env(function(e)
     T.eq(ev.args[1].nb_highlights_added, 1)
     T.eq(ev.args[1].index_modified, 2)
     T.eq(item.datetime_updated, nil, "an added item is not an edit")
+    T.eq(ui.doc_settings.data.koboreadwise_linked, true, "the linked mark")
     T.truthy(ui.footer)
     T.eq(e.dirty, 1)
     T.eq(Kodoc.read(ui, BOOK).highlights[2].rw_id, "r7")
@@ -390,6 +405,7 @@ T.case("add: never twice for one Reader id", with_env(function(e)
     T.eq(r.kind, "exists")
     T.eq(r.key, Kodoc.key(A))
     T.eq(#ui.annotation.annotations, 1)
+    T.eq(ui.doc_settings.data.koboreadwise_linked, nil, "nothing written, no mark")
 end))
 
 T.case("add: only the open book, only with positions", with_env(function(e)
@@ -420,11 +436,15 @@ end))
 T.case("jump: location stack first, then the page", with_env(function(e)
     local ui = open_ui(e)
     local r = Kodoc.jump(ui, 0.5)
-    T.same(r, { ok = true, page = 11 })
+    T.same(r, { ok = true, page = 11, moved = true })
     T.eq(ui.stack, 1)
     T.eq(ui.events[1].name, "GotoPage")
     T.eq(ui.events[1].args[1], 11)
     T.eq(Kodoc.jump(nil, 0.5).kind, "not_open")
+    -- Already on that page (the fake shows page 7 of 20): nothing happens.
+    T.same(Kodoc.jump(ui, 0.3), { ok = true, page = 7, moved = false })
+    T.eq(ui.stack, 1)
+    T.eq(#ui.events, 1)
 end))
 
 T.case("remove_file: as the file manager does", with_env(function(e)
@@ -435,6 +455,23 @@ T.case("remove_file: as the file manager does", with_env(function(e)
     T.eq(e.files[SIDECAR], nil)
     T.eq(e.purged, BOOK)
     T.same(e.history, { BOOK })
+    T.same(e.collections, { BOOK })
+    T.same(e.booklist, { BOOK })
+end))
+
+T.case("remove_file: a path through a link is resolved before the file goes", with_env(function(e)
+    local LINK = "/mnt/link/article.epub"
+    -- ffi/util realpath: nil for a path that does not exist (any more).
+    e.modules.realpath = function(p)
+        if p == LINK and e.files[BOOK] ~= nil then return BOOK end
+        if e.files[p] ~= nil then return p end
+    end
+    e.files[SIDECAR] = sidecar({ annotations = { copy(A) } })
+    local r = Kodoc.remove_file(LINK)
+    T.truthy(r.ok, r.error)
+    T.eq(e.files[BOOK], nil)
+    T.eq(e.purged, BOOK)
+    T.same(e.history, { BOOK }, "the history is kept by real path")
     T.same(e.collections, { BOOK })
     T.same(e.booklist, { BOOK })
 end))

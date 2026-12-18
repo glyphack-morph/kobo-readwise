@@ -40,6 +40,12 @@ local Highlights = require("koboreadwise.highlights")
 
 local Kodoc = {}
 
+-- The document setting that marks a sidecar the plugin wrote a link into
+-- (README, rule 3 of sync). KOReader keeps settings it does not know, and
+-- its "Reset" of a book's settings drops it with the highlights, so a
+-- sidecar without it is not the one the links were written into.
+Kodoc.LINKED = "koboreadwise_linked"
+
 -- Most hits one search returns, and the search flags: KOReader's default
 -- search type (readersearch.lua:49, 0x00FF: across inline tags inside a
 -- block, spaces, apostrophes and hyphens folded, Unicode normalized).
@@ -186,10 +192,10 @@ end
 
 -- Changes the annotations of a closed book with change(annotations),
 -- which returns nil to write or a failure to give up, and writes the
--- sidecar back (DocSettings:flush, docsettings.lua:317). The file's
--- modification time is put back, because read() uses it as the time
--- the book was last read.
-local function change_closed(file, change)
+-- sidecar back (DocSettings:flush, docsettings.lua:317), with the linked
+-- mark when `mark` is true. The file's modification time is put back,
+-- because read() uses it as the time the book was last read.
+local function change_closed(file, change, mark)
     local opened = open_sidecar(file)
     if not opened.ok then
         return opened
@@ -202,6 +208,9 @@ local function change_closed(file, change)
     end
     local before = mtime(opened.path)
     ds:saveSetting("annotations", annotations)
+    if mark then
+        ds:saveSetting(Kodoc.LINKED, true)
+    end
     local dir = ds:flush()
     if not dir then
         return fail("write", "the sidecar of " .. file .. " could not be written")
@@ -221,11 +230,13 @@ local function change_closed(file, change)
 end
 
 --[[
-Kodoc.read(ui, file) -> { ok = true, open, known, highlights, page, pages,
-finished, last_read } or a failure (unreadable, old_format).
+Kodoc.read(ui, file) -> { ok = true, open, known, linked, highlights, page,
+pages, finished, last_read } or a failure (unreadable, old_format).
   open        the book is the one open in ui
   known       false when the book has no sidecar yet (never opened: no
               highlights, and NOT "the owner deleted them")
+  linked      the sidecar carries the linked mark (Kodoc.LINKED): link or
+              add wrote into it; false when not known
   highlights  { { key, rw_id, text, note, datetime, datetime_updated,
               pos0, pos1 }, ... } in KOReader's order; only highlights,
               not plain bookmarks
@@ -249,6 +260,7 @@ function Kodoc.read(ui, file)
             ok = true,
             open = true,
             known = true,
+            linked = ui.doc_settings ~= nil and ui.doc_settings:readSetting(Kodoc.LINKED) == true,
             highlights = highlight_list(ui.annotation and ui.annotation.annotations),
             page = doc:getCurrentPage(),
             pages = doc:getPageCount(),
@@ -261,7 +273,7 @@ function Kodoc.read(ui, file)
         return check
     end
     if not check.exists then
-        return { ok = true, open = false, known = false, highlights = {}, finished = false }
+        return { ok = true, open = false, known = false, linked = false, highlights = {}, finished = false }
     end
     local ds = mods.DocSettings:open(file)
     local data = ds.data or {}
@@ -276,6 +288,7 @@ function Kodoc.read(ui, file)
         ok = true,
         open = false,
         known = true,
+        linked = data[Kodoc.LINKED] == true,
         highlights = highlight_list(data.annotations),
         page = page,
         pages = pages,
@@ -287,8 +300,9 @@ end
 --[[
 Kodoc.link(ui, file, key, rw_id) -> { ok = true } or a failure
 (not_found, no_sidecar, unreadable, old_format, write). Writes rw_id on
-that highlight. Open book: in memory, saved with the book's settings
-(Kodoc.save writes them now). No event: nothing visible changes.
+that highlight, and the linked mark. Open book: in memory, saved with the
+book's settings (Kodoc.save writes them now). No event: nothing visible
+changes.
 ]]
 function Kodoc.link(ui, file, key, rw_id)
     if Kodoc.is_open(ui, file) then
@@ -298,6 +312,7 @@ function Kodoc.link(ui, file, key, rw_id)
             return fail("not_found", "no highlight " .. tostring(key))
         end
         annotations[i].rw_id = rw_id
+        ui.doc_settings:saveSetting(Kodoc.LINKED, true)
         return { ok = true }
     end
     return change_closed(file, function(annotations)
@@ -306,7 +321,7 @@ function Kodoc.link(ui, file, key, rw_id)
             return fail("not_found", "no highlight " .. tostring(key))
         end
         annotations[i].rw_id = rw_id
-    end)
+    end, true)
 end
 
 local function note_value(note)
@@ -388,7 +403,7 @@ pos0, chapter, epubcfi when this KOReader has it, ui.annotation:addItem
 (fills datetime and pageno, keeps the order; readerannotation.lua:520),
 AnnotationsModified with index_modified, the footer, then a repaint.
 `exists` (with the key) when a highlight already carries this rw_id, so
-a highlight is never placed twice.
+a highlight is never placed twice. Sets the linked mark.
 ]]
 function Kodoc.add(ui, file, h)
     local mods = M()
@@ -436,6 +451,7 @@ function Kodoc.add(ui, file, h)
         item.epubcfi = doc:getEPubCFIRangeFromXPointers(item.pos0, item.pos1)
     end
     local index = ui.annotation:addItem(item)
+    ui.doc_settings:saveSetting(Kodoc.LINKED, true)
     if ui.view and ui.view.footer and ui.view.footer.maybeUpdateFooter then
         ui.view.footer:maybeUpdateFooter()
     end
@@ -497,11 +513,12 @@ function Kodoc.book(ui)
 end
 
 --[[
-Kodoc.jump(ui, fraction) -> { ok = true, page } or a failure (not_open).
-Puts the current place on the location stack (ReaderLink
+Kodoc.jump(ui, fraction) -> { ok = true, page, moved } or a failure
+(not_open). Puts the current place on the location stack (ReaderLink
 addCurrentLocationToStack, readerlink.lua:792, so Back returns to it),
 then goes to the page that holds the fraction with the GotoPage event
-(readerrolling.lua:763), which lands on that exact page.
+(readerrolling.lua:763), which lands on that exact page. moved is false,
+and nothing happens, when the book already shows that page.
 ]]
 function Kodoc.jump(ui, fraction)
     local mods = M()
@@ -510,11 +527,14 @@ function Kodoc.jump(ui, fraction)
         return fail("not_open", "no book is open")
     end
     local page = Position.page(fraction, doc:getPageCount())
+    if doc:getCurrentPage() == page then
+        return { ok = true, page = page, moved = false }
+    end
     if ui.link and ui.link.addCurrentLocationToStack then
         ui.link:addCurrentLocationToStack()
     end
     ui:handleEvent(mods.Event:new("GotoPage", page))
-    return { ok = true, page = page }
+    return { ok = true, page = page, moved = true }
 end
 
 -- Writes the open book's settings now, highlights included
@@ -530,10 +550,13 @@ end
 --[[
 Kodoc.remove_file(file, ui) -> { ok = true } or a failure (open,
 unreadable, old_format, unsynced, remove). Deletes the EPUB and its
-sidecar as KOReader's file manager does (filemanager.lua:1169-1178):
-os.remove, BookList.resetBookInfoCache (when this KOReader has it),
-DocSettings.updateLocation(file) which deletes the sidecar folder,
-ReadHistory:fileDeleted, ReadCollection:removeItem. ui is optional;
+sidecar as KOReader's file manager does (filemanager.lua:1121 and
+1169-1178): the real path first, then os.remove, BookList.resetBookInfoCache
+(when this KOReader has it), DocSettings.updateLocation which deletes the
+sidecar folder, ReadHistory:fileDeleted, ReadCollection:removeItem. The
+history and collections are kept by real path, and a deleted file has
+none, so a path through a symbolic link must be resolved before the file
+goes (seen on the bench: else both keep the entry). ui is optional;
 given, the open book is never removed. A last guard: a sidecar that does
 not load, or a highlight without a Reader id, keeps the file.
 ]]
@@ -551,19 +574,20 @@ function Kodoc.remove_file(file, ui)
             return fail("unsynced", "a highlight is not in Reader yet")
         end
     end
-    local ok, err = mods.remove(file)
+    local path = mods.realpath and mods.realpath(file) or file
+    local ok, err = mods.remove(path)
     if not ok then
         return fail("remove", "could not delete " .. file .. ": " .. tostring(err))
     end
     if mods.BookList and mods.BookList.resetBookInfoCache then
-        mods.BookList.resetBookInfoCache(file)
+        mods.BookList.resetBookInfoCache(path)
     end
-    mods.DocSettings.updateLocation(file)
+    mods.DocSettings.updateLocation(path)
     if mods.ReadHistory then
-        mods.ReadHistory:fileDeleted(file)
+        mods.ReadHistory:fileDeleted(path)
     end
     if mods.ReadCollection then
-        mods.ReadCollection:removeItem(file)
+        mods.ReadCollection:removeItem(path)
     end
     return { ok = true }
 end

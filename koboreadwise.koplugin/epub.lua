@@ -486,6 +486,16 @@ end
 
 -- The scanner -----------------------------------------------------------
 
+-- Characters of a piece of the article's text, roughly as Reader's plain
+-- text counts them, for text_length: a character reference counts as the
+-- one character it shows, a run of white space as one (the HTML's
+-- indentation is not text), every other UTF-8 sequence as one.
+local function char_count(t)
+    t = t:gsub("&#?%w+;", "&"):gsub("%s+", " ")
+    local _, continuation = t:gsub("[\128-\191]", "")
+    return #t - continuation
+end
+
 local function is_letter(c)
     return c and ((c >= 65 and c <= 90) or (c >= 97 and c <= 122))
 end
@@ -539,6 +549,7 @@ Rewrites Reader's HTML (see the top). Returns
   pictures  { slot, urls, alt, attrs } for each img, in order: slot is the
             index in pieces, attrs the img's tag without its src
   headings  { id, level, label } for each h1 to h3, label as plain text
+  text_length  characters of text kept (char_count of every text piece)
 ]]
 function Epub.rewrite(html, base)
     local s, n = html, #html
@@ -551,6 +562,7 @@ function Epub.rewrite(html, base)
     local sources -- srcset candidates of the open picture element
     local heading, heading_depth -- the open h1 to h3 and its stack depth
     local heading_count = 0
+    local text_length = 0
 
     local function emit(x)
         out[#out + 1] = x
@@ -599,6 +611,7 @@ function Epub.rewrite(html, base)
     local function text(t)
         if skip == 0 then
             emit(t)
+            text_length = text_length + char_count(t)
             if heading then
                 heading.text[#heading.text + 1] = t
             end
@@ -818,7 +831,7 @@ function Epub.rewrite(html, base)
         end
     end
     close_to(1)
-    return { pieces = out, pictures = pictures, headings = headings }
+    return { pieces = out, pictures = pictures, headings = headings, text_length = text_length }
 end
 
 -- The EPUB --------------------------------------------------------------
@@ -857,8 +870,15 @@ local function present(v)
     return type(v) == "string" and v:match("%S") and v or nil
 end
 
-local function head_block(doc)
-    local parts = { '<div class="rw-head" id="rw-top">\n<h1 class="rw-title">', xml_escape(doc.title), "</h1>\n" }
+-- The block before the article: title, byline, source link. `titled`:
+-- the article starts with its own heading that is the title (Reader's
+-- HTML often does), so the block leaves the title to it instead of
+-- showing it twice.
+local function head_block(doc, titled)
+    local parts = { '<div class="rw-head" id="rw-top">\n' }
+    if not titled then
+        parts[#parts + 1] = '<h1 class="rw-title">' .. xml_escape(doc.title) .. "</h1>\n"
+    end
     local byline = {}
     for _, v in ipairs({ present(doc.author), present(doc.site_name), date_text(doc.published_date) }) do
         byline[#byline + 1] = xml_escape(v)
@@ -870,18 +890,18 @@ local function head_block(doc)
     if url then
         parts[#parts + 1] = '<p class="rw-source"><a href="' .. xml_escape(url) .. '">' .. xml_escape(url) .. "</a></p>\n"
     end
-    parts[#parts + 1] = '</div>\n<hr class="rw-sep"/>\n'
+    parts[#parts + 1] = #parts > 1 and '</div>\n<hr class="rw-sep"/>\n' or "</div>\n"
     return table.concat(parts)
 end
 
-local function content_document(doc, body)
+local function content_document(doc, body, titled)
     local lang = language_tag(doc.language)
     return table.concat({
         '<?xml version="1.0" encoding="UTF-8"?>\n',
         '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="', lang, '" lang="', lang, '">\n',
         "<head>\n<title>", xml_escape(doc.title), "</title>\n",
         '<link rel="stylesheet" type="text/css" href="', Epub.STYLE, '"/>\n</head>\n<body>\n',
-        head_block(doc),
+        head_block(doc, titled),
         '<div class="rw-article">\n', body, "\n</div>\n</body>\n</html>\n",
     })
 end
@@ -935,9 +955,14 @@ local function ncx(doc, headings)
         '    <meta name="dtb:totalPageCount" content="0"/>\n    <meta name="dtb:maxPageNumber" content="0"/>\n  </head>\n',
         "  <docTitle><text>", xml_escape(doc.title), "</text></docTitle>\n  <navMap>\n",
     }
+    -- The head block is the title's entry; an article heading that only
+    -- repeats the title (Reader's HTML usually starts with one) would be a
+    -- second entry for the same place.
     local entries = { { id = "rw-top", label = doc.title } }
     for _, h in ipairs(headings) do
-        entries[#entries + 1] = h
+        if h.label ~= doc.title then
+            entries[#entries + 1] = h
+        end
     end
     for i, e in ipairs(entries) do
         parts[#parts + 1] = string.format(
@@ -1062,10 +1087,12 @@ local function write_epub(args, writer, limits)
         error({ cancelled = true })
     end
 
-    add(Epub.CONTENT, content_document(doc, table.concat(pieces)))
+    local first = result.headings[1]
+    add(Epub.CONTENT, content_document(doc, table.concat(pieces), first ~= nil and first.label == doc.title))
     add("content.opf", opf(doc, files, cover_id))
     add("toc.ncx", ncx(doc, result.headings))
-    return { ok = true, images = embedded, skipped = skipped, cover = cover_id ~= nil }
+    return { ok = true, images = embedded, skipped = skipped, cover = cover_id ~= nil,
+        text_length = result.text_length }
 end
 
 --[[
@@ -1079,8 +1106,10 @@ Builds the EPUB of one document. `args`:
   fs           { rename(a, b), remove(path) }
   limits       { max_images, max_image_bytes, max_total_bytes }, defaults in Epub.LIMITS
   progress(done, total)  optional, before each picture; false cancels
-Returns { ok = true, images, skipped, cover } (images embedded, pictures
-shown as their alt text, whether there is a cover) or { ok = false, kind,
+Returns { ok = true, images, skipped, cover, text_length } (images
+embedded, pictures shown as their alt text, whether there is a cover, the
+characters of Reader's text the content document carries, see char_count;
+the head block is not counted) or { ok = false, kind,
 error } with kind "no_content", "write", "cancelled" or "error". On
 failure no file is left at out_path or the .part path.
 ]]
