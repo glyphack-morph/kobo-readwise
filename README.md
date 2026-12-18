@@ -104,6 +104,8 @@ Tools > Readwise:
 - Highlights not placed.
 - Settings (token, folder, types, remove finished) and Update.
 
+The token from the computer: a text file named `readwise-token.txt` holding only the token, put at the top level of the device's storage over USB (on a Kobo that is `/mnt/onboard`, KOReader's `Device.home_dir`) or in the Readwise folder. The plugin looks for it when the Readwise menu opens and when Sync starts, keeps the token in its settings and removes the file, so the token does not stay in a visible file. Settings > Token also takes it typed on the device.
+
 Highlighting needs no button of its own: a normal KOReader highlight in a book of the Readwise folder is sent to Reader, because the record knows which Reader document the file is.
 
 The owner does not delete files by hand. A document leaves the device when it leaves the Inbox: archived or moved in Reader, finished on the device, or Archive or Move to Later chosen on the device. A file deleted by hand anyway stays in Reader's Inbox and is not downloaded again (`removed`).
