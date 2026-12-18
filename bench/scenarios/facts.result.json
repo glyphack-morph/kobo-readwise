@@ -1,0 +1,894 @@
+{
+  "exit_code": 0,
+  "facts": {
+    "a_findAllText_hit_example": {
+      "end": "/body/DocFragment[1]/body/div/div/p[2]/em/text().14",
+      "matched_text": "Doug McIlroy put it, is to write programs",
+      "next_text": " that work together",
+      "prev_text": "The trick, as ",
+      "start": "/body/DocFragment[1]/body/div/div/p[2]/a/text().0"
+    },
+    "a_findAllText_matrix": {
+      "accented_typed_plain": {
+        "case_insensitive_flags_0xFF": 0,
+        "flags_0": {
+          "n": 0
+        },
+        "flags_0x01_across_nodes": {
+          "n": 0
+        },
+        "flags_0x1FF": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/ul/li[2]/text().18",
+            "matched_text": "The na\\u{00EF}ve question",
+            "start": "/body/DocFragment[2]/body/div/div/ul/li[2]/text().0"
+          },
+          "n": 1
+        },
+        "flags_0xFF_ui_default": {
+          "n": 0
+        }
+      },
+      "across_inline_tags": {
+        "case_insensitive_flags_0xFF": 1,
+        "flags_0": {
+          "n": 0
+        },
+        "flags_0x01_across_nodes": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[2]/em/text().33",
+            "matched_text": "as Doug McIlroy put it, is to write programs that work together",
+            "start": "/body/DocFragment[1]/body/div/div/p[2]/text()[1].11"
+          },
+          "n": 1
+        },
+        "flags_0x1FF": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[2]/em/text().33",
+            "matched_text": "as Doug McIlroy put it, is to write programs that work together",
+            "start": "/body/DocFragment[1]/body/div/div/p[2]/text()[1].11"
+          },
+          "n": 1
+        },
+        "flags_0xFF_ui_default": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[2]/em/text().33",
+            "matched_text": "as Doug McIlroy put it, is to write programs that work together",
+            "start": "/body/DocFragment[1]/body/div/div/p[2]/text()[1].11"
+          },
+          "n": 1
+        }
+      },
+      "across_paragraphs_newline": {
+        "case_insensitive_flags_0xFF": 0,
+        "flags_0": {
+          "n": 0
+        },
+        "flags_0x01_across_nodes": {
+          "n": 0
+        },
+        "flags_0x1FF": {
+          "n": 0
+        },
+        "flags_0xFF_ui_default": {
+          "n": 0
+        }
+      },
+      "across_paragraphs_space": {
+        "case_insensitive_flags_0xFF": 0,
+        "flags_0": {
+          "n": 0
+        },
+        "flags_0x01_across_nodes": {
+          "n": 0
+        },
+        "flags_0x1FF": {
+          "n": 0
+        },
+        "flags_0xFF_ui_default": {
+          "n": 0
+        }
+      },
+      "case_differs": {
+        "case_insensitive_flags_0xFF": 1,
+        "flags_0": {
+          "n": 0
+        },
+        "flags_0x01_across_nodes": {
+          "n": 0
+        },
+        "flags_0x1FF": {
+          "n": 0
+        },
+        "flags_0xFF_ui_default": {
+          "n": 0
+        }
+      },
+      "code_entities": {
+        "case_insensitive_flags_0xFF": 1,
+        "flags_0": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[4]/code[1]/text().14",
+            "matched_text": "std::vector<T>",
+            "start": "/body/DocFragment[1]/body/div/div/p[4]/code[1]/text().0"
+          },
+          "n": 1
+        },
+        "flags_0x01_across_nodes": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[4]/code[1]/text().14",
+            "matched_text": "std::vector<T>",
+            "start": "/body/DocFragment[1]/body/div/div/p[4]/code[1]/text().0"
+          },
+          "n": 1
+        },
+        "flags_0x1FF": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[4]/code[1]/text().14",
+            "matched_text": "std::vector<T>",
+            "start": "/body/DocFragment[1]/body/div/div/p[4]/code[1]/text().0"
+          },
+          "n": 1
+        },
+        "flags_0xFF_ui_default": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[4]/code[1]/text().14",
+            "matched_text": "std::vector<T>",
+            "start": "/body/DocFragment[1]/body/div/div/p[4]/code[1]/text().0"
+          },
+          "n": 1
+        }
+      },
+      "curly_quotes_exact": {
+        "case_insensitive_flags_0xFF": 1,
+        "flags_0": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[2]/text().155",
+            "matched_text": "said \\u{2018}tourist\\u{2019} in every language",
+            "start": "/body/DocFragment[2]/body/div/div/p[2]/text().123"
+          },
+          "n": 1
+        },
+        "flags_0x01_across_nodes": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[2]/text().155",
+            "matched_text": "said \\u{2018}tourist\\u{2019} in every language",
+            "start": "/body/DocFragment[2]/body/div/div/p[2]/text().123"
+          },
+          "n": 1
+        },
+        "flags_0x1FF": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[2]/text().155",
+            "matched_text": "said \\u{2018}tourist\\u{2019} in every language",
+            "start": "/body/DocFragment[2]/body/div/div/p[2]/text().123"
+          },
+          "n": 1
+        },
+        "flags_0xFF_ui_default": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[2]/text().155",
+            "matched_text": "said \\u{2018}tourist\\u{2019} in every language",
+            "start": "/body/DocFragment[2]/body/div/div/p[2]/text().123"
+          },
+          "n": 1
+        }
+      },
+      "curly_quotes_typed_straight": {
+        "case_insensitive_flags_0xFF": 1,
+        "flags_0": {
+          "n": 0
+        },
+        "flags_0x01_across_nodes": {
+          "n": 0
+        },
+        "flags_0x1FF": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[2]/text().155",
+            "matched_text": "said \\u{2018}tourist\\u{2019} in every language",
+            "start": "/body/DocFragment[2]/body/div/div/p[2]/text().123"
+          },
+          "n": 1
+        },
+        "flags_0xFF_ui_default": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[2]/text().155",
+            "matched_text": "said \\u{2018}tourist\\u{2019} in every language",
+            "start": "/body/DocFragment[2]/body/div/div/p[2]/text().123"
+          },
+          "n": 1
+        }
+      },
+      "double_space": {
+        "case_insensitive_flags_0xFF": 1,
+        "flags_0": {
+          "n": 0
+        },
+        "flags_0x01_across_nodes": {
+          "n": 0
+        },
+        "flags_0x1FF": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[1]/text().27",
+            "matched_text": "A small tool does one thing",
+            "start": "/body/DocFragment[1]/body/div/div/p[1]/text().0"
+          },
+          "n": 1
+        },
+        "flags_0xFF_ui_default": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[1]/text().27",
+            "matched_text": "A small tool does one thing",
+            "start": "/body/DocFragment[1]/body/div/div/p[1]/text().0"
+          },
+          "n": 1
+        }
+      },
+      "in_paragraph": {
+        "case_insensitive_flags_0xFF": 1,
+        "flags_0": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[1]/text().74",
+            "matched_text": "A small tool does one thing, and it does that thing where you already are.",
+            "start": "/body/DocFragment[1]/body/div/div/p[1]/text().0"
+          },
+          "n": 1
+        },
+        "flags_0x01_across_nodes": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[1]/text().74",
+            "matched_text": "A small tool does one thing, and it does that thing where you already are.",
+            "start": "/body/DocFragment[1]/body/div/div/p[1]/text().0"
+          },
+          "n": 1
+        },
+        "flags_0x1FF": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[1]/text().74",
+            "matched_text": "A small tool does one thing, and it does that thing where you already are.",
+            "start": "/body/DocFragment[1]/body/div/div/p[1]/text().0"
+          },
+          "n": 1
+        },
+        "flags_0xFF_ui_default": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[1]/text().74",
+            "matched_text": "A small tool does one thing, and it does that thing where you already are.",
+            "start": "/body/DocFragment[1]/body/div/div/p[1]/text().0"
+          },
+          "n": 1
+        }
+      },
+      "nbsp_typed_as_space": {
+        "case_insensitive_flags_0xFF": 1,
+        "flags_0": {
+          "n": 0
+        },
+        "flags_0x01_across_nodes": {
+          "n": 0
+        },
+        "flags_0x1FF": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[4]/text().53",
+            "matched_text": "Mme\\u{00A0}Beno\\u{00EE}t, has run the place for 31\\u{00A0}years",
+            "start": "/body/DocFragment[2]/body/div/div/p[4]/text().11"
+          },
+          "n": 1
+        },
+        "flags_0xFF_ui_default": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[4]/text().53",
+            "matched_text": "Mme\\u{00A0}Beno\\u{00EE}t, has run the place for 31\\u{00A0}years",
+            "start": "/body/DocFragment[2]/body/div/div/p[4]/text().11"
+          },
+          "n": 1
+        }
+      },
+      "repeated_sentence": {
+        "case_insensitive_flags_0xFF": 2,
+        "flags_0": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[3]/text().23",
+            "matched_text": "Measure before you cut.",
+            "start": "/body/DocFragment[1]/body/div/div/p[3]/text().0"
+          },
+          "n": 2,
+          "second": {
+            "end": "/body/DocFragment[1]/body/div/div/p[7]/text().90",
+            "start": "/body/DocFragment[1]/body/div/div/p[7]/text().67"
+          }
+        },
+        "flags_0x01_across_nodes": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[3]/text().23",
+            "matched_text": "Measure before you cut.",
+            "start": "/body/DocFragment[1]/body/div/div/p[3]/text().0"
+          },
+          "n": 2,
+          "second": {
+            "end": "/body/DocFragment[1]/body/div/div/p[7]/text().90",
+            "start": "/body/DocFragment[1]/body/div/div/p[7]/text().67"
+          }
+        },
+        "flags_0x1FF": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[3]/text().23",
+            "matched_text": "Measure before you cut.",
+            "start": "/body/DocFragment[1]/body/div/div/p[3]/text().0"
+          },
+          "n": 2,
+          "second": {
+            "end": "/body/DocFragment[1]/body/div/div/p[7]/text().90",
+            "start": "/body/DocFragment[1]/body/div/div/p[7]/text().67"
+          }
+        },
+        "flags_0xFF_ui_default": {
+          "first": {
+            "end": "/body/DocFragment[1]/body/div/div/p[3]/text().23",
+            "matched_text": "Measure before you cut.",
+            "start": "/body/DocFragment[1]/body/div/div/p[3]/text().0"
+          },
+          "n": 2,
+          "second": {
+            "end": "/body/DocFragment[1]/body/div/div/p[7]/text().90",
+            "start": "/body/DocFragment[1]/body/div/div/p[7]/text().67"
+          }
+        }
+      },
+      "soft_hyphen_word_typed_without": {
+        "case_insensitive_flags_0xFF": 1,
+        "flags_0": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[5]/text().80",
+            "matched_text": "put it in a spreadsheet",
+            "start": "/body/DocFragment[2]/body/div/div/p[5]/text().56"
+          },
+          "n": 1
+        },
+        "flags_0x01_across_nodes": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[5]/text().80",
+            "matched_text": "put it in a spreadsheet",
+            "start": "/body/DocFragment[2]/body/div/div/p[5]/text().56"
+          },
+          "n": 1
+        },
+        "flags_0x1FF": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[5]/text().80",
+            "matched_text": "put it in a spreadsheet",
+            "start": "/body/DocFragment[2]/body/div/div/p[5]/text().56"
+          },
+          "n": 1
+        },
+        "flags_0xFF_ui_default": {
+          "first": {
+            "end": "/body/DocFragment[2]/body/div/div/p[5]/text().80",
+            "matched_text": "put it in a spreadsheet",
+            "start": "/body/DocFragment[2]/body/div/div/p[5]/text().56"
+          },
+          "n": 1
+        }
+      }
+    },
+    "a_findAllText_regex": {
+      "first": {
+        "end": "/body/DocFragment[1]/body/div/div/p[3]/text().23",
+        "matched_text": "Measure before you cut.",
+        "start": "/body/DocFragment[1]/body/div/div/p[3]/text().0"
+      },
+      "n": 2,
+      "second": {
+        "end": "/body/DocFragment[1]/body/div/div/p[7]/text().90",
+        "start": "/body/DocFragment[1]/body/div/div/p[7]/text().67"
+      }
+    },
+    "a_findText_across_tags": {
+      "flags_0": [],
+      "flags_1": {
+        "n": 1,
+        "result": [
+          {
+            "end": "/body/DocFragment[1]/body/div/div/p[2]/em/text().14",
+            "start": "/body/DocFragment[1]/body/div/div/p[2]/text()[2].9"
+          }
+        ]
+      }
+    },
+    "a_findText_from_start": {
+      "result": [
+        {
+          "end": "/body/DocFragment[1]/body/div/div/p[3]/text().23",
+          "start": "/body/DocFragment[1]/body/div/div/p[3]/text().0"
+        }
+      ],
+      "words_found": 1
+    },
+    "a_text_of_hit_in_paragraph": "A small tool does one thing, and it does that thing where you already are.",
+    "b_getTextFromXPointers": {
+      "curly_quotes": {
+        "cleaned_as_saved_by_KOReader": "said \\u{2018}tourist\\u{2019} in every language",
+        "end": "/body/DocFragment[2]/body/div/div/p[2]/text().155",
+        "raw": "said \\u{2018}tourist\\u{2019} in every language",
+        "start": "/body/DocFragment[2]/body/div/div/p[2]/text().123"
+      },
+      "entities_in_code": {
+        "cleaned_as_saved_by_KOReader": "std::vector<T>",
+        "end": "/body/DocFragment[1]/body/div/div/p[4]/code[1]/text().14",
+        "raw": "std::vector<T>",
+        "start": "/body/DocFragment[1]/body/div/div/p[4]/code[1]/text().0"
+      },
+      "heading_then_paragraph": {
+        "cleaned_as_saved_by_KOReader": "Start with the boring part\\u{000A}Measure before you cut. Most",
+        "end": "/body/DocFragment[1]/body/div/div/p[3]/text().28",
+        "raw": "Start with the boring part\\u{000A}Measure before you cut. Most",
+        "start": "/body/DocFragment[1]/body/div/div/h2[1]/text().0"
+      },
+      "list_items": {
+        "cleaned_as_saved_by_KOReader": "Make it work.\\u{000A}Make it right.",
+        "end": "/body/DocFragment[1]/body/div/div/ol/li[2]/text().14",
+        "raw": "Make it work.\\u{000A}Make it right.",
+        "start": "/body/DocFragment[1]/body/div/div/ol/li[1]/text().0"
+      },
+      "nbsp": {
+        "cleaned_as_saved_by_KOReader": "Mme\\u{00A0}Beno\\u{00EE}t, has run the place for 31\\u{00A0}years",
+        "end": "/body/DocFragment[2]/body/div/div/p[4]/text().53",
+        "raw": "Mme\\u{00A0}Beno\\u{00EE}t, has run the place for 31\\u{00A0}years",
+        "start": "/body/DocFragment[2]/body/div/div/p[4]/text().11"
+      },
+      "non_breaking_hyphen": {
+        "cleaned_as_saved_by_KOReader": "the Wi\\u{2011}Fi password",
+        "end": "/body/DocFragment[2]/body/div/div/ul/li[1]/text().32",
+        "raw": "the Wi\\u{2011}Fi password",
+        "start": "/body/DocFragment[2]/body/div/div/ul/li[1]/text().14"
+      },
+      "paragraph_into_blockquote": {
+        "cleaned_as_saved_by_KOReader": "Output that is pretty but cannot be parsed.\\u{000A}Perfection is achieved",
+        "end": "/body/DocFragment[1]/body/div/div/blockquote/p/text().22",
+        "raw": "Output that is pretty but cannot be parsed.\\u{000A}Perfection is achieved",
+        "start": "/body/DocFragment[1]/body/div/div/ul/li[3]/text().0"
+      },
+      "pre_block_lines": {
+        "cleaned_as_saved_by_KOReader": "for f in *.txt; do\\u{000A}wc -l",
+        "end": "/body/DocFragment[1]/body/div/div/pre/code/text().28",
+        "raw": "for f in *.txt; do\\u{000A}    wc -l",
+        "start": "/body/DocFragment[1]/body/div/div/pre/code/text().0"
+      },
+      "raw_html_chapter": {
+        "cleaned_as_saved_by_KOReader": "Line one\\u{000A}line two\\u{00A0}with\\u{2026} an\\u{000A}Closing paragraph of the raw chapter.",
+        "end": "/body/DocFragment[4]/body/p[2]/text().37",
+        "raw": "Line one\\u{000A}line two\\u{00A0}with\\u{2026} an \\u{000A}Closing paragraph of the raw chapter.",
+        "start": "/body/DocFragment[4]/body/p[1]/text().0"
+      },
+      "soft_hyphen": {
+        "cleaned_as_saved_by_KOReader": "put it in a spreadsheet",
+        "end": "/body/DocFragment[2]/body/div/div/p[5]/text().80",
+        "raw": "put it in a spreadsheet",
+        "start": "/body/DocFragment[2]/body/div/div/p[5]/text().56"
+      },
+      "two_paragraphs": {
+        "cleaned_as_saved_by_KOReader": "and then nobody reads the manual.\\u{000A}So the defaults matter",
+        "end": "/body/DocFragment[1]/body/div/div/p[6]/text().22",
+        "raw": "and then nobody reads the manual.\\u{000A}So the defaults matter",
+        "start": "/body/DocFragment[1]/body/div/div/p[5]/text().90"
+      }
+    },
+    "c_after_addItem": {
+      "count": 3,
+      "first": {
+        "chapter": "The Craft of Small Tools",
+        "color": "yellow",
+        "datetime": "2026-12-18 11:30:31",
+        "drawer": "lighten",
+        "note": "Core idea",
+        "page": "/body/DocFragment[1]/body/div/div/p[1]/text().0",
+        "pageno": 1,
+        "pos0": "/body/DocFragment[1]/body/div/div/p[1]/text().0",
+        "pos1": "/body/DocFragment[1]/body/div/div/p[1]/text().74",
+        "rw_id": "x",
+        "text": "A small tool does one thing, and it does that thing where you already are."
+      },
+      "last": {
+        "chapter": "The Craft of Small Tools",
+        "color": "red",
+        "datetime": "2026-12-18 11:30:31",
+        "drawer": "underscore",
+        "note": "two paragraphs",
+        "page": "/body/DocFragment[1]/body/div/div/p[5]/text().90",
+        "pageno": 1,
+        "pos0": "/body/DocFragment[1]/body/div/div/p[5]/text().90",
+        "pos1": "/body/DocFragment[1]/body/div/div/p[6]/text().45",
+        "rw_id": "z",
+        "text": "and then nobody reads the manual.\nSo the defaults matter more than the options."
+      }
+    },
+    "c_edit_note": {
+      "AnnotationsModified_events_fired": 0,
+      "after": {
+        "note": "Core idea, edited on the device",
+        "rw_id": "x"
+      },
+      "before": {
+        "note": "Core idea"
+      }
+    },
+    "c_rw_ids_after_reopen": [
+      "x",
+      "y",
+      "z"
+    ],
+    "c_sidecar_after_close": {
+      "annotations": [
+        {
+          "chapter": "The Craft of Small Tools",
+          "color": "yellow",
+          "datetime": "2026-12-18 11:30:31",
+          "drawer": "lighten",
+          "note": "Core idea",
+          "pageno": 1,
+          "pos0": "/body/DocFragment[1]/body/div/div/p[1]/text().0",
+          "pos1": "/body/DocFragment[1]/body/div/div/p[1]/text().74",
+          "rw_id": "x",
+          "text": "A small tool does one thing, and it does that thing where you already are."
+        },
+        {
+          "chapter": "The Craft of Small Tools",
+          "color": "green",
+          "datetime": "2026-12-18 11:30:31",
+          "drawer": "lighten",
+          "pageno": 1,
+          "pos0": "/body/DocFragment[1]/body/div/div/p[2]/text()[1].11",
+          "pos1": "/body/DocFragment[1]/body/div/div/p[2]/em/text().33",
+          "rw_id": "y",
+          "text": "as Doug McIlroy put it, is to write programs that work together"
+        },
+        {
+          "chapter": "The Craft of Small Tools",
+          "color": "red",
+          "datetime": "2026-12-18 11:30:31",
+          "drawer": "underscore",
+          "note": "two paragraphs",
+          "pageno": 1,
+          "pos0": "/body/DocFragment[1]/body/div/div/p[5]/text().90",
+          "pos1": "/body/DocFragment[1]/body/div/div/p[6]/text().45",
+          "rw_id": "z",
+          "text": "and then nobody reads the manual.\\u{000A}So the defaults matter more than the options."
+        }
+      ],
+      "file": "/state/home/projects/kobo-readwise/bench/work/runs/facts-20261218-113029-121631/docs/facts.sdr/metadata.epub.lua"
+    },
+    "c_sidecar_after_note_edit": {
+      "note": "Core idea, edited on the device",
+      "rw_id": "x"
+    },
+    "c_two_paragraph_highlight_pages": {
+      "end_page": 2,
+      "start_page": 1
+    },
+    "d_existing_sidecar": {
+      "annotations": 4,
+      "chapter_kept": "written by the bench",
+      "cre_dom_version": 20240114,
+      "expected_page": 2,
+      "pageno": 2,
+      "pageno_in_sidecar_after_close": 2,
+      "text_at_xpointers": "The best small tools are the ones you forget you are using.",
+      "window_stack": [
+        "ReaderUI"
+      ]
+    },
+    "d_never_opened_annotations_only": {
+      "annotations": 1,
+      "chapter_kept": "written by the bench",
+      "cre_dom_version": 20240114,
+      "expected_page": 4,
+      "keys_written": [
+        "annotations",
+        "annotations_externally_modified",
+        "doc_path"
+      ],
+      "pageno": 4,
+      "pageno_in_sidecar_after_close": 4,
+      "text_at_xpointers": "When I left, she wrote something in the notebook.",
+      "window_stack": [
+        "ReaderUI"
+      ]
+    },
+    "d_never_opened_with_last_xpointer_and_dom_version": {
+      "annotations": 1,
+      "chapter_kept": "written by the bench",
+      "cre_dom_version": 20240114,
+      "expected_page": 4,
+      "pageno": 4,
+      "pageno_in_sidecar_after_close": 4,
+      "text_at_xpointers": "When I left, she wrote something in the notebook.",
+      "window_stack": [
+        "ReaderUI"
+      ]
+    },
+    "d_never_opened_with_last_xpointer_no_dom_version": {
+      "annotations": 1,
+      "chapter_kept": "written by the bench",
+      "cre_dom_version": 20171225,
+      "expected_page": 4,
+      "pageno": 4,
+      "pageno_in_sidecar_after_close": 4,
+      "text_at_xpointers": "When I left, she wrote something in the notebook.",
+      "window_stack": [
+        "ReaderUI",
+        "This book was first opened, and has been handled since, by an older version of the rendering code.\nBookmarks and highlig"
+      ]
+    },
+    "d_xpointers": {
+      "c0": "/body/DocFragment[2]/body/div/div/p[7]/text().0",
+      "c1": "/body/DocFragment[2]/body/div/div/p[7]/text().49",
+      "expected_page_c": 4,
+      "expected_page_p": 2,
+      "p0": "/body/DocFragment[1]/body/div/div/p[8]/text().0",
+      "p1": "/body/DocFragment[1]/body/div/div/p[8]/text().59",
+      "text_c": "When I left, she wrote something in the notebook.",
+      "text_p": "The best small tools are the ones you forget you are using."
+    },
+    "e_position": {
+      "after_Back_event": {
+        "footer_percent_finished": 0.7857142857142857,
+        "last_percent": 0.7857142857142857,
+        "page": 22,
+        "pages": 28,
+        "rolling_current_page": 22,
+        "xpointer": "/body/DocFragment[3]/body/div/div/p[63]/text().0"
+      },
+      "after_GotoPage_5": {
+        "footer_percent_finished": 0.17857142857142858,
+        "last_percent": 0.17857142857142858,
+        "page": 5,
+        "pages": 28,
+        "rolling_current_page": 5,
+        "xpointer": "/body/DocFragment[3]/body/div/div/h1/text().0"
+      },
+      "after_GotoPercent_0_5": {
+        "footer_percent_finished": 0.035714285714285712,
+        "last_percent": 0.035714285714285712,
+        "page": 1,
+        "pages": 28,
+        "rolling_current_page": 1,
+        "xpointer": "/body/DocFragment[1]/body/div/div/h1/text().0"
+      },
+      "after_GotoPercent_50": {
+        "footer_percent_finished": 0.5,
+        "last_percent": 0.5,
+        "page": 14,
+        "pages": 28,
+        "rolling_current_page": 14,
+        "xpointer": "/body/DocFragment[3]/body/div/div/h2[4]/text().0"
+      },
+      "after_GotoPercent_80": {
+        "footer_percent_finished": 0.7857142857142857,
+        "last_percent": 0.7857142857142857,
+        "page": 22,
+        "pages": 28,
+        "rolling_current_page": 22,
+        "xpointer": "/body/DocFragment[3]/body/div/div/p[63]/text().0"
+      },
+      "after_onGoBackLink": {
+        "footer_percent_finished": 0.5,
+        "last_percent": 0.5,
+        "page": 14,
+        "pages": 28,
+        "rolling_current_page": 14,
+        "xpointer": "/body/DocFragment[3]/body/div/div/h2[4]/text().0"
+      },
+      "at_open": {
+        "footer_percent_finished": 0.071428571428571425,
+        "last_percent": 0.071428571428571425,
+        "page": 2,
+        "pages": 28,
+        "rolling_current_page": 2,
+        "xpointer": "/body/DocFragment[1]/body/div/div/p[5]/text().116"
+      },
+      "before_Back_event_after_stack_push_at_80_then_GotoPercent_20": {
+        "footer_percent_finished": 0.17857142857142858,
+        "last_percent": 0.17857142857142858,
+        "page": 5,
+        "pages": 28,
+        "rolling_current_page": 5,
+        "xpointer": "/body/DocFragment[3]/body/div/div/h1/text().0"
+      },
+      "link_has_addCurrentLocationToStack": true,
+      "location_stack_size": 1,
+      "onGoBackLink_returned": true,
+      "sidecar": {
+        "doc_pages": 28,
+        "last_xpointer": "/body/DocFragment[3]/body/div/div/h1/text().0",
+        "percent_finished": 0.17857142857142999,
+        "stats_pages": 28,
+        "summary": {
+          "modified": "2026-12-18",
+          "status": "reading"
+        }
+      }
+    },
+    "f_finished": {
+      "after_markBook_in_memory": {
+        "modified": "2026-12-18",
+        "status": "complete"
+      },
+      "before": {
+        "modified": "2026-12-18",
+        "status": "reading"
+      },
+      "booklist_status": "complete",
+      "final_sidecar_status": "complete",
+      "sidecar_after_close": {
+        "modified": "2026-12-18",
+        "status": "complete"
+      },
+      "sidecar_before_close": "reading",
+      "toggle_without_true": "reading"
+    },
+    "g_first_entry": {
+      "bytes_30_to_58": "mimetypeUT\u0005\u0000\u0001V\u0019%kapplication",
+      "compression_method": 0,
+      "extra_field_length": 9,
+      "file_size": 10162,
+      "name": "mimetype",
+      "signature_ok": true
+    },
+    "g_zip_writer": "require('ffi/archiver').Writer: w = Writer:new{}; w:open(path, 'epub'); w:setZipCompression('store'); w:addFileFromMemory('mimetype', 'application/epub+zip', mtime); w:setZipCompression('deflate'); w:addFileFromMemory(name, content, mtime) ...; w:close()",
+    "h_plugin_instances": {
+      "benchdriver_instances_created": 23,
+      "benchdriver_main_lua_runs": 1,
+      "note": "main.lua is dofile'd once by PluginLoader:loadPlugins (cached in enabled_plugins); each FileManager/ReaderUI calls plugin:new{} for a fresh instance",
+      "reader_and_fm_instances_differ": true,
+      "same_required_module_in_fm_and_reader": true
+    },
+    "i_element_ids": {
+      "#_doc_fragment_0": {
+        "getNormalizedXPointer": "/body/DocFragment[1]",
+        "getPageFromXPointer": 1,
+        "isXPointerInDocument": true
+      },
+      "#_doc_fragment_0_ sec-boring": {
+        "getNormalizedXPointer": "/body/DocFragment[1]/body/div/div/h2[1]",
+        "getPageFromXPointer": 1,
+        "isXPointerInDocument": true
+      },
+      "#_doc_fragment_0_sec-boring": {
+        "getNormalizedXPointer": "error: false",
+        "getPageFromXPointer": 1,
+        "isXPointerInDocument": "error: false"
+      },
+      "#_doc_fragment_1": {
+        "getNormalizedXPointer": "/body/DocFragment[2]",
+        "getPageFromXPointer": 3,
+        "isXPointerInDocument": true
+      },
+      "#_doc_fragment_3_raw": {
+        "getNormalizedXPointer": "error: false",
+        "getPageFromXPointer": 1,
+        "isXPointerInDocument": "error: false"
+      },
+      "#c1.xhtml#sec-boring": {
+        "getNormalizedXPointer": "error: false",
+        "getPageFromXPointer": 1,
+        "isXPointerInDocument": "error: false"
+      },
+      "#missing-id": {
+        "getNormalizedXPointer": "error: false",
+        "getPageFromXPointer": 1,
+        "isXPointerInDocument": "error: false"
+      },
+      "#p-defaults": {
+        "getNormalizedXPointer": "error: false",
+        "getPageFromXPointer": 1,
+        "isXPointerInDocument": "error: false"
+      },
+      "#raw": {
+        "getNormalizedXPointer": "error: false",
+        "getPageFromXPointer": 1,
+        "isXPointerInDocument": "error: false"
+      },
+      "#sec-boring": {
+        "getNormalizedXPointer": "error: false",
+        "getPageFromXPointer": 1,
+        "isXPointerInDocument": "error: false"
+      },
+      "docfragment_1_html_start": "<DocFragment id=\"_doc_fragment_0\" lang=\"en\" Source=\"OEBPS/c1.xhtml\"><body><div id=\"_doc_fragment_0_ readability-page-1\" class=\"page\"><div><h1>The Craft of Small Tools</h1><p>A small tool does one thing, and it does that thing where you al­ready are. It does not ask you to move your work into it; it",
+      "heading_html": "<h2 lang=\"en\" id=\"_doc_fragment_0_ sec-boring\">Start with the bor­ing part</h2>",
+      "heading_xpointer": "/body/DocFragment[1]/body/div/div/h2[1]/text().0",
+      "internal_links_on_page": [
+        {
+          "a_xpointer": "/body/DocFragment[2]/body/p/a.0",
+          "end_x": 630,
+          "end_y": 270,
+          "section": "#_doc_fragment_0_ sec-boring",
+          "segments": [
+            {
+              "x0": 154,
+              "x1": 630,
+              "y0": 270,
+              "y1": 330
+            }
+          ],
+          "start_x": 154,
+          "start_y": 270
+        }
+      ],
+      "page_links_sample_external": {
+        "a_xpointer": "/body/DocFragment[1]/body/div/div/p[2]/a.0",
+        "end_x": 614,
+        "end_y": 379,
+        "segments": [
+          {
+            "x0": 332,
+            "x1": 614,
+            "y0": 379,
+            "y1": 439
+          }
+        ],
+        "start_x": 332,
+        "start_y": 379,
+        "uri": "https://en.wikipedia.org/wiki/Douglas_McIlroy"
+      }
+    },
+    "open": {
+      "cre_dom_version": 20240114,
+      "dom_version_with_normalized_xpointers": 20200223,
+      "koreader_version": "v2026.07.1",
+      "latest_dom_version": 20240114,
+      "pages": 28,
+      "provider": "crengine",
+      "toc": [
+        {
+          "page": 1,
+          "title": "The Craft of Small Tools",
+          "xpointer": "/body/DocFragment[1].0"
+        },
+        {
+          "page": 3,
+          "title": "Notes from a Café in Lyon",
+          "xpointer": "/body/DocFragment[2].0"
+        },
+        {
+          "page": 5,
+          "title": "A Walk Along the Old Canal",
+          "xpointer": "/body/DocFragment[3].0"
+        },
+        {
+          "page": 28,
+          "title": "Raw HTML",
+          "xpointer": "/body/DocFragment[4].0"
+        }
+      ]
+    }
+  },
+  "log": [
+    "section g_zip done",
+    "section open done",
+    "section a_find done",
+    "section b_text done",
+    "section i_ids done",
+    "section c_add_highlight done",
+    "section c_close_and_reopen done",
+    "section c_edit_note_through_koreader done",
+    "section d_prepare done",
+    "section d_closed_book_with_sidecar done",
+    "section d_never_opened_book done",
+    "section e_position done",
+    "section f_finished done",
+    "section h_plugin_instances done"
+  ],
+  "ok": true,
+  "scenario": "/state/home/projects/kobo-readwise/bench/scenarios/facts.lua",
+  "screenshots": [
+    "/state/home/projects/kobo-readwise/bench/work/runs/facts-20261218-113029-121631/out/facts-open.png",
+    "/state/home/projects/kobo-readwise/bench/work/runs/facts-20261218-113029-121631/out/facts-c-highlights.png",
+    "/state/home/projects/kobo-readwise/bench/work/runs/facts-20261218-113029-121631/out/facts-c-two-paragraphs.png",
+    "/state/home/projects/kobo-readwise/bench/work/runs/facts-20261218-113029-121631/out/facts-d-existing.png",
+    "/state/home/projects/kobo-readwise/bench/work/runs/facts-20261218-113029-121631/out/facts-d-never-opened.png",
+    "/state/home/projects/kobo-readwise/bench/work/runs/facts-20261218-113029-121631/out/facts-d-never-opened-2.png",
+    "/state/home/projects/kobo-readwise/bench/work/runs/facts-20261218-113029-121631/out/facts-d-never-opened-3.png",
+    "/state/home/projects/kobo-readwise/bench/work/runs/facts-20261218-113029-121631/out/facts-e-page5.png"
+  ],
+  "seconds": 15
+}

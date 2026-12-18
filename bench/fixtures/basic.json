@@ -1,0 +1,154 @@
+{
+  "comment": "The default library. Inbox (location new): three articles and one email to download, one video to skip. Elsewhere: one in later, one archived, one in the feed. Highlights on the articles.",
+  "documents": [
+    {
+      "id": "doc_small_tools",
+      "title": "The Craft of Small Tools",
+      "author": "Ada Example",
+      "source_url": "https://example.org/blog/small-tools",
+      "site_name": "Example Blog",
+      "category": "article",
+      "location": "new",
+      "tags": ["programming", "Unix tools"],
+      "notes": "Read again before the talk.",
+      "summary": "Small tools that do one thing and work together.",
+      "image_url": "{BASE}/img/pipes-1200x600.png",
+      "published_date": "2026-11-02",
+      "reading_progress": 0,
+      "html_file": "articles/small-tools.html"
+    },
+    {
+      "id": "doc_cafe",
+      "title": "Notes from a Café in Lyon",
+      "author": "Jules Exemple",
+      "source_url": "https://example.fr/carnet/cafe-lyon",
+      "site_name": "Carnet",
+      "category": "article",
+      "location": "new",
+      "tags": ["travel"],
+      "notes": "",
+      "summary": "A morning in a Lyon café, and a notebook that is not data.",
+      "image_url": "{BASE}/img/cafe-800x450.png",
+      "published_date": "2026-10-15",
+      "reading_progress": 0.25,
+      "html_file": "articles/cafe-lyon.html"
+    },
+    {
+      "id": "doc_canal",
+      "title": "A Walk Along the Old Canal",
+      "author": "R. Walker",
+      "source_url": "https://example.net/walks/old-canal",
+      "site_name": "Walks",
+      "category": "article",
+      "location": "new",
+      "tags": [],
+      "notes": "",
+      "summary": "Eight miles of towpath, one paragraph at a time.",
+      "image_url": null,
+      "published_date": "2026-09-01",
+      "reading_progress": 0.5,
+      "html_file": "articles/old-canal.html"
+    },
+    {
+      "id": "doc_email",
+      "title": "Your weekly digest",
+      "author": "Newsletter Example",
+      "source_url": "mailto:reader-forwarded-email/abc123",
+      "site_name": "Newsletter Example",
+      "category": "email",
+      "location": "new",
+      "tags": [],
+      "html_content": "<div><h1>This week</h1><p>Three links worth your time, and one that is not.</p><ol><li><a href=\"https://example.org/a\">On patience</a></li><li><a href=\"https://example.org/b\">On boats</a></li><li><a href=\"https://example.org/c\">On bread</a></li></ol></div>"
+    },
+    {
+      "id": "doc_video",
+      "title": "How Canal Locks Work",
+      "author": "Example Channel",
+      "source_url": "https://www.youtube.com/watch?v=example0001",
+      "site_name": "YouTube",
+      "category": "video",
+      "location": "new",
+      "tags": [],
+      "html_content": "<div><p>Transcript: water goes in, the boat goes up.</p></div>"
+    },
+    {
+      "id": "doc_later",
+      "title": "A Long Read for Later",
+      "author": "Someone Else",
+      "source_url": "https://example.com/long-read",
+      "site_name": "Example",
+      "category": "article",
+      "location": "later",
+      "tags": ["someday"],
+      "html_content": "<div><p>This one stays in Later and must not be downloaded.</p></div>"
+    },
+    {
+      "id": "doc_archived",
+      "title": "Already Finished",
+      "author": "Someone Else",
+      "source_url": "https://example.com/finished",
+      "site_name": "Example",
+      "category": "article",
+      "location": "archive",
+      "tags": [],
+      "reading_progress": 1,
+      "html_content": "<div><p>Done and archived.</p></div>"
+    },
+    {
+      "id": "doc_feed",
+      "title": "Feed Item",
+      "author": "A Feed",
+      "source_url": "https://example.com/feed/1",
+      "site_name": "A Feed",
+      "category": "rss",
+      "location": "feed",
+      "tags": [],
+      "html_content": "<div><p>From the feed; not in the inbox.</p></div>"
+    }
+  ],
+  "highlights": [
+    {
+      "id": "hl_inside_paragraph",
+      "parent_id": "doc_small_tools",
+      "content": "A small tool does one thing, and it does that thing where you already are.",
+      "notes": "Core idea"
+    },
+    {
+      "id": "hl_across_tags",
+      "parent_id": "doc_small_tools",
+      "content": "as Doug McIlroy put it, is to write programs that work together",
+      "notes": ""
+    },
+    {
+      "id": "hl_two_paragraphs",
+      "parent_id": "doc_small_tools",
+      "content": "and then nobody reads the manual.\nSo the defaults matter more than the options.",
+      "notes": "Spans two paragraphs"
+    },
+    {
+      "id": "hl_second_occurrence",
+      "parent_id": "doc_small_tools",
+      "content": "Measure before you cut.",
+      "occurrence": 2,
+      "notes": "The second one, near the end"
+    },
+    {
+      "id": "hl_code_entities",
+      "parent_id": "doc_small_tools",
+      "content": "std::vector<T>",
+      "notes": ""
+    },
+    {
+      "id": "hl_curly_quotes",
+      "parent_id": "doc_cafe",
+      "content": "which earned me a look that said ‘tourist’ in every language.",
+      "notes": ""
+    },
+    {
+      "id": "hl_accented",
+      "parent_id": "doc_cafe",
+      "content": "The naïve question is often the right one.",
+      "notes": "Agreed."
+    }
+  ]
+}
