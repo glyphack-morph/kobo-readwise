@@ -37,6 +37,7 @@ Results are { ok = true, ... } or { ok = false, kind, error }. Kinds:
 
 local Position = require("koboreadwise.position")
 local Highlights = require("koboreadwise.highlights")
+local Epub = require("koboreadwise.epub")
 
 local Kodoc = {}
 
@@ -467,31 +468,57 @@ function Kodoc.add(ui, file, h)
 end
 
 --[[
-Kodoc.book(ui) -> the adapter Placement.find needs, for the open book, or
-nil when no EPUB is open.
+Kodoc.book(ui, text_length) -> the adapter Placement.find needs, for the
+open book, or nil when no EPUB is open. text_length is the record's count
+of the article's characters (Epub.build), the scale of Reader's offsets.
   find(pattern)  document:findAllText (credocument.lua:1463, base/cre.cpp
                  findAllText): case sensitive, not a regex, at most
-                 Kodoc.MAX_HITS hits, Kodoc.SEARCH_FLAGS; the selection
-                 the search leaves behind is cleared
+                 Kodoc.MAX_HITS hits, Kodoc.SEARCH_FLAGS, with one word of
+                 context, which makes crengine say when a hit begins or
+                 ends inside a word (matched_word_prefix and
+                 matched_word_suffix, given as prefix and suffix); the
+                 selection the search leaves behind is cleared. Hits
+                 before the article (Epub.ARTICLE), in the title block,
+                 are left out: Reader's highlights are in the article.
   text(a, b)     document:getTextFromXPointers (credocument.lua:993)
   before(a, b)   document:compareXPointers(a, b) == 1, that is b is after
                  a (credocument.lua:750)
-  ratio(pos)     document:getPosFromXPointer(pos) / info.doc_height
+  rough(pos)     document:getPosFromXPointer(pos) / info.doc_height: how
+                 far down the rendered book, pictures and title block
+                 included
+  ratio(pos)     the characters of the article's text before pos (the text
+                 from Epub.ARTICLE to pos) / text_length; rough(pos) when
+                 that cannot be had (no text_length, not a book built by
+                 this plugin)
 ]]
-function Kodoc.book(ui)
+function Kodoc.book(ui, text_length)
     local doc = ui and ui.document
     if not doc or not ui.rolling then
         return nil
     end
+    local article = Epub.ARTICLE
+    local has_article = doc.isXPointerInDocument ~= nil and doc:isXPointerInDocument(article) == true
+    local function rough(pos)
+        local height = doc.info and doc.info.doc_height
+        local y = doc:getPosFromXPointer(pos)
+        if not height or height <= 0 or not y then
+            return 0
+        end
+        return math.max(0, math.min(1, y / height))
+    end
     return {
         find = function(pattern)
-            local hits = doc:findAllText(pattern, false, 0, Kodoc.MAX_HITS, false, Kodoc.SEARCH_FLAGS)
+            local hits = doc:findAllText(pattern, false, 1, Kodoc.MAX_HITS, false, Kodoc.SEARCH_FLAGS)
             if doc.clearSelection then
                 doc:clearSelection()
             end
             local out = {}
             for _, h in ipairs(hits or {}) do
-                out[#out + 1] = { start = h.start, finish = h["end"] }
+                if not has_article or doc:compareXPointers(article, h.start) == 1 then
+                    out[#out + 1] = { start = h.start, finish = h["end"],
+                        prefix = h.matched_word_prefix ~= nil or nil,
+                        suffix = h.matched_word_suffix ~= nil or nil }
+                end
             end
             return out
         end,
@@ -501,13 +528,17 @@ function Kodoc.book(ui)
         before = function(a, b)
             return doc:compareXPointers(a, b) == 1
         end,
+        rough = rough,
         ratio = function(pos)
-            local height = doc.info and doc.info.doc_height
-            local y = doc:getPosFromXPointer(pos)
-            if not height or height <= 0 or not y then
-                return 0
+            if has_article and type(text_length) == "number" and text_length > 0 then
+                local before = doc:getTextFromXPointers(article, pos)
+                if type(before) == "string" then
+                    -- Characters, not bytes: UTF-8 continuation bytes are not counted.
+                    local _, characters = before:gsub("[^\128-\191]", "")
+                    return math.max(0, math.min(1, characters / text_length))
+                end
             end
-            return math.max(0, math.min(1, y / height))
+            return rough(pos)
         end,
     }
 end

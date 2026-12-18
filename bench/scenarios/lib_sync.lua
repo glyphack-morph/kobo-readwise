@@ -18,7 +18,7 @@ L.open(id)           opens a document of the library and waits for what
                      the plugin does on open (position, waiting highlights)
 L.by_rw_id(ui)       the open book's highlights by Reader id, and how many
 L.hit(ui, text, n)   the nth place the book has `text`
-L.owner_highlight(ui, from, to)  a highlight as the owner makes one
+L.owner_highlight(ui, from, to, nth)  a highlight as the owner makes one
 L.fill_dialog(text)  types into the input dialog on top and taps Save
 L.menu_item(items, text), L.texts(items), L.find_entry(menu)
 L.top(), L.top_text(), L.exists(path), L.problems(report), L.tag_names(doc),
@@ -197,9 +197,9 @@ return function(B)
 
     -- A highlight made the way ReaderHighlight:saveHighlight makes one,
     -- from the start of `from` to the end of `to` (the same passage when
-    -- nil).
-    function L.owner_highlight(ui, from, to)
-        local pos0, pos1 = L.hit(ui, from).start, L.hit(ui, to or from)["end"]
+    -- nil); nth: on the nth place the book has `from`.
+    function L.owner_highlight(ui, from, to, nth)
+        local pos0, pos1 = L.hit(ui, from, nth).start, L.hit(ui, to or from, nth)["end"]
         local item = {
             page = pos0, pos0 = pos0, pos1 = pos1,
             text = util.cleanupSelectedText(ui.document:getTextFromXPointers(pos0, pos1)),

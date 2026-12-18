@@ -54,7 +54,11 @@ local function fake_book(blocks, enhanced)
                 while true do
                     local s, e = text:find(pattern, from, true)
                     if not s then break end
-                    hits[#hits + 1] = { start = locate(bi, s - 1), finish = locate(bi, e, true) }
+                    -- As crengine does: a hit says when it begins or
+                    -- ends inside a word.
+                    hits[#hits + 1] = { start = locate(bi, s - 1), finish = locate(bi, e, true),
+                        prefix = text:sub(s - 1, s - 1):match("%a") and true or nil,
+                        suffix = text:sub(e + 1, e + 1):match("%a") and true or nil }
                     from = s + 1
                 end
             else
@@ -221,4 +225,59 @@ T.case("the number of searches stays within the budget", function()
     local text = ("unfindable words here "):rep(20) .. "\n" .. ("other unfindable words "):rep(20)
     Placement.find{ text = text, book = book }
     T.truthy(#book.searches <= Placement.MAX_SEARCHES, #book.searches .. " searches")
+end)
+
+T.case("a single word: whole words count before the word inside longer words", function()
+    local blocks = { { "Every part of the start is smart." }, { filler }, { "The art of waiting." }, { filler },
+        { "A party for the artist." } }
+    local book = fake_book(blocks, true)
+    -- Reader's offset is a little off and nearer to "part" at the very beginning.
+    local r = Placement.find{ text = "art", book = book, offset_ratio = 0.02 }
+    T.truthy(r.ok, r.error)
+    T.eq(r.pos0, "3.1.4", "the one whole word, not the nearer part of a word")
+    T.eq(r.text, "art")
+    -- Without an offset the one whole word is still the answer.
+    r = Placement.find{ text = "art", book = fake_book(blocks, true) }
+    T.truthy(r.ok, r.error)
+    T.eq(r.pos0, "3.1.4")
+    -- Only inside longer words: the nearest of those.
+    r = Placement.find{ text = "ar", book = fake_book(blocks, true), offset_ratio = 0.99 }
+    T.truthy(r.ok, r.error)
+    T.eq(r.pos0:match("^%d+"), "5")
+end)
+
+T.case("a single word that is there several times: the nearest whole word, checked first", function()
+    local blocks = { { "The tide came in." }, { filler }, { "Then the tide went out." }, { filler }, { filler },
+        { "No tide today, only tides of people." } }
+    local book = fake_book(blocks, true)
+    local r = Placement.find{ text = "tide", book = book, offset_ratio = 0.3 }
+    T.truthy(r.ok, r.error)
+    T.eq(r.pos0, "3.1.9")
+    T.eq(book.texts, 1, "the nearest is tried first and is the answer")
+    r = Placement.find{ text = "tide", book = fake_book(blocks, true) }
+    T.eq(r.kind, "ambiguous")
+    T.truthy(r.error:find("3 times", 1, true), r.error)
+end)
+
+T.case("a rough place narrows the hits, the exact place decides among the nearest", function()
+    local blocks = {}
+    for i = 1, 30 do
+        blocks[i] = { "Line " .. i .. " has the word tide in it, and more text after it." }
+    end
+    local book = fake_book(blocks, true)
+    local exact = book.ratio
+    local asked = 0
+    -- The rough place is off by three lines, as a picture above would make it.
+    function book.rough(p)
+        return exact(p) + 3 / 30
+    end
+    function book.ratio(p)
+        asked = asked + 1
+        return exact(p)
+    end
+    local target = exact("12.1.21")
+    local r = Placement.find{ text = "tide", book = book, offset_ratio = target }
+    T.truthy(r.ok, r.error)
+    T.eq(r.pos0, "12.1.21", "the exact place wins over the rough one")
+    T.eq(asked, Placement.EXACT, "the exact place is only asked for the nearest few")
 end)

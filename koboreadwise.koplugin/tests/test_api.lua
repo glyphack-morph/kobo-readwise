@@ -381,11 +381,11 @@ T.case("Api.highlight: a highlight document as { id, parent_id, text, note, offs
         notes = "n", highlight_offset = 120, updated_at = "2026-12-18T10:00:00+00:00", title = "other" })
     T.same(h, { id = "h1", parent_id = "d1", text = "The passage", note = "n", offset = 120,
         updated_at = "2026-12-18T10:00:00+00:00" })
-    h = Api.highlight({ id = "h2", parent_id = "d1", text = "From text" })
-    T.eq(h.text, "From text")
+    h = Api.highlight({ id = "h2", parent_id = "d1", content = "Only the passage" })
+    T.eq(h.text, "Only the passage")
     T.eq(h.note, "")
     T.eq(h.offset, nil)
-    h = Api.highlight({ id = "h3", parent_id = "d1", content = "", title = "From title" })
-    T.eq(h.text, "From title")
+    -- The passage is in content and nowhere else.
+    T.eq(Api.highlight({ id = "h3", parent_id = "d1", content = "", title = "A title" }).text, nil)
     T.eq(Api.highlight({ id = "h4" }).text, nil)
 end)

@@ -393,7 +393,7 @@ texts) }. Shared by Sync.run and Sync.place_pending.
 ]]
 local function place(ctx, record)
     local out = { placed = 0, unplaced = 0, changed = false, lines = {} }
-    local book = ctx.kodoc.book(ctx.ui)
+    local book = ctx.kodoc.book(ctx.ui, record.text_length)
     if not book then
         return out
     end

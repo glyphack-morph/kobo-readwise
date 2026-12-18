@@ -4,10 +4,17 @@ ends, checked against the book's own text. Nothing here knows KOReader:
 the caller passes `book`, a small adapter over the open document
 (Kodoc.book gives it):
   book.find(pattern)  every hit of the plain text pattern, in document
-                      order: { { start = pos, finish = pos }, ... }
+                      order: { { start = pos, finish = pos, prefix,
+                      suffix }, ... }; prefix is true when the hit begins
+                      inside a word, suffix when it ends inside one
   book.text(a, b)     the book's text between two positions
   book.before(a, b)   true when a comes before b
-  book.ratio(pos)     how far into the book pos is, 0..1
+  book.ratio(pos)     how far into the text pos is, 0..1, on the scale of
+                      offset_ratio. It may be slow (Kodoc reads the text
+                      up to pos).
+  book.rough(pos)     optional: the same, cheap and less exact. With it,
+                      ratio is only asked for the Placement.EXACT hits
+                      that rough puts nearest.
 
 KOReader's search never matches across two paragraphs (block elements),
 and on older versions not even across an inline tag such as <em>. So the
@@ -24,9 +31,16 @@ A candidate counts only when the book's text between its ends, after
 normalize(), equals the passage after normalize(): only whitespace may
 differ (runs of white space, non-breaking spaces, soft hyphens, zero
 width characters). The stored text is never changed; normalize() only
-builds patterns and comparisons. Several candidates: the one nearest to
-offset_ratio (where Reader says the highlight is, 0..1) wins; without a
-ratio the answer is "ambiguous" rather than a guess.
+builds patterns and comparisons.
+
+Several candidates (a single word is often in a text many times, and the
+search also finds it inside longer words): whole words count before parts
+of words, since Reader's apps select whole words; among those the one
+nearest to offset_ratio (where Reader says the highlight is, 0..1) wins.
+Reader's offset is near the place, not exactly on it (seen in a real
+account: 4 to 12 characters off in texts of 30,000, and far off for a
+highlight made with the browser extension). Without a ratio the answer is
+"ambiguous" rather than a guess.
 
 Placement.find{ text, offset_ratio, book } returns
   { ok = true, pos0, pos1, text = the book's text between them }
@@ -48,6 +62,9 @@ Placement.MAX_SEARCHES = 7
 -- Most text comparisons one find() makes; each reads the book's text
 -- between two candidate ends.
 Placement.MAX_CHECKS = 200
+-- Most hits whose exact place (book.ratio) is asked for when the book
+-- also gives a rough one.
+Placement.EXACT = 8
 
 local NBSP = "\194\160"
 local SOFT_HYPHEN = "\194\173"
@@ -151,6 +168,54 @@ local function anchor_hits(search, p, cut)
     return {}
 end
 
+-- Puts the hits nearest to `ratio` first.
+local function nearest_first(book, hits, ratio)
+    if #hits < 2 then
+        return
+    end
+    local dist, at = {}, {}
+    for i, h in ipairs(hits) do
+        at[h] = i
+        dist[h] = math.abs(((book.rough or book.ratio)(h.start) or 0) - ratio)
+    end
+    local function nearer(x, y)
+        if dist[x] ~= dist[y] then
+            return dist[x] < dist[y]
+        end
+        return at[x] < at[y]
+    end
+    table.sort(hits, nearer)
+    if book.rough then
+        local few = {}
+        for i = 1, math.min(#hits, Placement.EXACT) do
+            few[i] = hits[i]
+            dist[few[i]] = math.abs((book.ratio(few[i].start) or 0) - ratio)
+        end
+        table.sort(few, nearer)
+        for i, h in ipairs(few) do
+            hits[i] = h
+        end
+    end
+end
+
+-- The hits in the order they are tried: whole words before the ones that
+-- `partial` says are part of a word, and with a ratio the nearest first.
+local function ordered(book, hits, ratio, partial)
+    local whole, parts = {}, {}
+    for _, h in ipairs(hits) do
+        local list = partial(h) and parts or whole
+        list[#list + 1] = h
+    end
+    if ratio then
+        nearest_first(book, whole, ratio)
+        nearest_first(book, parts, ratio)
+    end
+    for _, h in ipairs(parts) do
+        whole[#whole + 1] = h
+    end
+    return whole
+end
+
 local function fail(kind, msg)
     return { ok = false, kind = kind, error = msg }
 end
@@ -162,6 +227,7 @@ function Placement.find(args)
         return fail("invalid", "no text to look for")
     end
     local paras = paragraphs(args.text)
+    local ratio = type(args.offset_ratio) == "number" and args.offset_ratio or nil
     local search = searcher(book)
     local checks = 0
     local any_hit = false
@@ -170,52 +236,43 @@ function Placement.find(args)
     -- Keeps the pair (a, b) when the book's text between them is the
     -- passage. Returns "match", "short" (the text is shorter than the
     -- passage, a later end may still match) or "long".
-    local function check(a, b)
+    local function check(a, b, partial)
         checks = checks + 1
         local text = book.text(a, b)
         local got = Placement.normalize(text)
         if got == wanted then
-            found[#found + 1] = { pos0 = a, pos1 = b, text = text }
+            found[#found + 1] = { pos0 = a, pos1 = b, text = text, partial = partial }
             return "match"
         end
         return #got < #wanted and "short" or "long"
     end
+    -- With a ratio the candidates are tried in order of preference, so
+    -- the first that is the passage is the answer.
+    local function done()
+        return checks >= Placement.MAX_CHECKS or (ratio ~= nil and #found > 0)
+    end
 
     if #paras == 1 and #paras[1] <= Placement.WHOLE_MAX then
-        for _, h in ipairs(search(paras[1])) do
+        local hits = ordered(book, search(paras[1]), ratio, function(h) return h.prefix or h.suffix end)
+        for _, h in ipairs(hits) do
             any_hit = true
-            if checks >= Placement.MAX_CHECKS then break end
-            check(h.start, h.finish)
+            if done() then break end
+            check(h.start, h.finish, h.prefix or h.suffix)
         end
     end
 
     if #found == 0 then
-        local starts = anchor_hits(search, paras[1], head)
+        local starts = ordered(book, anchor_hits(search, paras[1], head), ratio, function(h) return h.prefix end)
         local ends = anchor_hits(search, paras[#paras], tail)
         any_hit = any_hit or #starts > 0 or #ends > 0
-        -- Nearest to where Reader says first, so the budget is spent on
-        -- the likely ones.
-        local ratio = args.offset_ratio
-        if type(ratio) == "number" and #starts > 1 then
-            local dist = {}
-            for _, s in ipairs(starts) do
-                dist[s] = math.abs((book.ratio(s.start) or 0) - ratio)
-            end
-            local sorted = {}
-            for i, s in ipairs(starts) do sorted[i] = s end
-            table.sort(sorted, function(x, y) return dist[x] < dist[y] end)
-            starts = sorted
-        end
         for _, s in ipairs(starts) do
-            -- With a ratio the starts are in order of nearness, so the
-            -- first match is the answer.
-            if checks >= Placement.MAX_CHECKS or (#found > 0 and type(ratio) == "number") then break end
+            if done() then break end
             for _, e in ipairs(ends) do
                 -- The end hit must not begin before the start hit, nor
                 -- end before it ends.
                 if not book.before(e.start, s.start) and not book.before(e.finish, s.finish) then
                     if checks >= Placement.MAX_CHECKS then break end
-                    local r = check(s.start, e.finish)
+                    local r = check(s.start, e.finish, s.prefix or e.suffix)
                     if r ~= "short" then break end
                 end
             end
@@ -229,18 +286,18 @@ function Placement.find(args)
         return fail("not_found", "the passage is not in the book")
     end
     local best = found[1]
-    if #found > 1 then
-        local ratio = args.offset_ratio
-        if type(ratio) ~= "number" then
-            return fail("ambiguous", "the passage is in the book " .. #found .. " times")
-        end
-        local best_d
+    if not ratio then
+        local whole = {}
         for _, c in ipairs(found) do
-            local d = math.abs((book.ratio(c.pos0) or 0) - ratio)
-            if best_d == nil or d < best_d then
-                best, best_d = c, d
+            if not c.partial then
+                whole[#whole + 1] = c
             end
         end
+        local pool = #whole > 0 and whole or found
+        if #pool > 1 then
+            return fail("ambiguous", "the passage is in the book " .. #pool .. " times")
+        end
+        best = pool[1]
     end
     return { ok = true, pos0 = best.pos0, pos1 = best.pos1, text = best.text }
 end

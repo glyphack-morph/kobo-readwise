@@ -231,6 +231,7 @@ class Library:
         self.tokens = {"bench-token"}
         self.reset_config()
         self.docs = {}
+        self.note_ids = {}  # highlight id -> the id of its note document
         self.order = []
         self.log = []
 
@@ -253,13 +254,14 @@ class Library:
             with open(os.path.join(FIXTURES, spec + ".json"), encoding="utf-8") as f:
                 spec = json.load(f)
         with self.lock:
-            self.docs, self.order, self.log = {}, [], []
+            self.docs, self.order, self.log, self.note_ids = {}, [], [], {}
             for d in spec.get("documents", []):
                 self._add_fixture_doc(d)
             for h in spec.get("highlights", []):
                 doc = self.make_highlight(h["parent_id"], h["content"], h.get("notes", ""),
                                           h.get("tags", []), h.get("occurrence", 1), h.get("id"),
-                                          h.get("created_at"))
+                                          h.get("created_at"), h.get("offset_shift", 0),
+                                          h.get("source", "reader-mobile-app"), h.get("located", True))
                 if isinstance(doc, str):
                     raise ValueError("fixture highlight %r: %s" % (h.get("id"), doc))
 
@@ -301,8 +303,14 @@ class Library:
 
     # -- highlights
 
-    def make_highlight(self, parent_id, content, notes="", tags=(), occurrence=1, doc_id=None, t=None):
-        """Creates a highlight. Returns the document, or an error string."""
+    def make_highlight(self, parent_id, content, notes="", tags=(), occurrence=1, doc_id=None, t=None,
+                       offset_shift=0, source="reader-mobile-app", located=True):
+        """Creates a highlight, shaped as a real account returns one
+        (2026-12-18): the passage in content, no title or author, and an
+        offset that is near the passage, not always on it (offset_shift).
+        A highlight made with the browser extension has no
+        highlight_location (located=False). Returns the document, or an
+        error string."""
         parent = self.docs.get(parent_id)
         if not parent or parent["category"] in ("highlight", "note"):
             return "parent document %s not found" % parent_id
@@ -310,22 +318,45 @@ class Library:
         offset = find_passage(text, content, occurrence)
         if offset is None:
             return "passage not found in the document's content"
+        offset = max(0, offset + offset_shift)
         t = t or now_iso()
         doc_id = doc_id or new_id()
         h = self.blank_doc(doc_id, t)
         h.update({
             "url": "https://read.readwise.io/read/%s" % doc_id,
-            "source_url": parent.get("source_url"), "title": parent.get("title"),
-            "author": parent.get("author"), "source": "Reader", "category": "highlight",
-            "location": None, "site_name": parent.get("site_name"), "parent_id": parent_id,
+            "source": source, "category": "highlight", "location": None, "parent_id": parent_id,
             "content": content, "notes": notes or "", "tags": tags_object(list(tags)),
             "highlight_offset": offset,
-            "highlight_location": "%d,%d" % (offset, offset + len(content)),
-            "word_count": len(content.split()), "reading_progress": 0, "last_moved_at": t,
+            "highlight_location": "0/1:%d,0/1:%d" % (offset, offset + len(content)) if located else None,
+            "reading_progress": 0, "last_moved_at": t,
         })
         self.docs[doc_id] = h
         self.order.append(doc_id)
+        self.sync_note(h)
         return h
+
+    def sync_note(self, h):
+        """Reader also lists a highlight's note as a document of category
+        note whose parent is the highlight."""
+        note_id = self.note_ids.get(h["id"])
+        text = h.get("notes") or ""
+        if not text:
+            if note_id:
+                self.docs.pop(note_id, None)
+                self.order = [i for i in self.order if i in self.docs]
+                del self.note_ids[h["id"]]
+            return
+        t = now_iso()
+        if note_id is None:
+            note_id = new_id()
+            note = self.blank_doc(note_id, t)
+            note.update({"url": "https://read.readwise.io/read/%s" % note_id, "source": h.get("source"),
+                         "category": "note", "location": None, "parent_id": h["id"]})
+            self.docs[note_id] = note
+            self.order.append(note_id)
+            self.note_ids[h["id"]] = note_id
+        self.docs[note_id]["content"] = text
+        self.docs[note_id]["updated_at"] = t
 
     def highlights_of(self, parent_id):
         return [d for d in self.docs.values() if d["category"] == "highlight" and d["parent_id"] == parent_id]
@@ -379,14 +410,18 @@ class Library:
             else:
                 doc[k] = v
         doc["updated_at"] = t
+        if is_hl:
+            self.sync_note(doc)
         return None
 
     def delete(self, doc_id):
+        """Deleting a document also deletes its highlights and their notes."""
         doc = self.docs.pop(doc_id, None)
         if doc is None:
             return False
-        for h in self.highlights_of(doc_id):
+        for h in [doc] + self.highlights_of(doc_id):
             self.docs.pop(h["id"], None)
+            self.docs.pop(self.note_ids.pop(h["id"], None), None)
         self.order = [i for i in self.order if i in self.docs]
         return True
 
@@ -747,6 +782,7 @@ class Handler(BaseHTTPRequestHandler):
                     if "notes" in body:
                         h["notes"] = body["notes"] or ""
                         lib.touch(h)
+                        lib.sync_note(h)
                     self._send(200, lib.public(h, False))
                     return
             h = lib.make_highlight(parent["id"], content, body.get("notes", ""), body.get("tags", []))

@@ -1,0 +1,60 @@
+{
+  "comment": "Shapes seen in a real account on 2026-12-18. One article whose HTML is laid out as Reader returns it (no wrapper, a tracking pixel, figures, block quotes with and without spaces around their paragraphs), with single word highlights as someone collecting vocabulary makes them: the word is in the text several times, also inside longer words and in the title, and Reader's offset is near the place, not on it. Also a passage over a paragraph and a block quote, and one made with the browser extension (line breaks in threes, no location, an offset that is far off).",
+  "documents": [
+    {
+      "id": "doc_slow_water",
+      "title": "Notes on slow water",
+      "author": "Mira Example",
+      "source_url": "https://example.net/essays/slow-water",
+      "site_name": "example.net",
+      "category": "article",
+      "location": "new",
+      "tags": ["favorite"],
+      "published_date": "2026-03-14",
+      "reading_progress": 0,
+      "html_file": "articles/slow-water.html"
+    }
+  ],
+  "highlights": [
+    {
+      "id": "hl_tide",
+      "parent_id": "doc_slow_water",
+      "content": "tide",
+      "occurrence": 6,
+      "offset_shift": -30,
+      "notes": "tide → جزر و مد"
+    },
+    {
+      "id": "hl_water",
+      "parent_id": "doc_slow_water",
+      "content": "water",
+      "occurrence": 2,
+      "offset_shift": 12,
+      "notes": "water → آب"
+    },
+    {
+      "id": "hl_art",
+      "parent_id": "doc_slow_water",
+      "content": "art",
+      "occurrence": 8,
+      "offset_shift": -200,
+      "notes": ""
+    },
+    {
+      "id": "hl_quote",
+      "parent_id": "doc_slow_water",
+      "content": "The harbour master is quoted as saying:\nThe primary thing when you take a boat out is your intention to come back.",
+      "offset_shift": 4,
+      "notes": ""
+    },
+    {
+      "id": "hl_web",
+      "parent_id": "doc_slow_water",
+      "content": "Most of the time a delay is not about anyone being lazy. The river is telling you something about the day, and it is worth listening to it with some patience.\n\n\nFor example,\n\n\nA - The level may not be right yet.",
+      "offset_shift": 400,
+      "source": "Readwise web highlighter",
+      "located": false,
+      "notes": "Similar to another thing I read years ago.\nThere is no such thing as being lazy."
+    }
+  ]
+}

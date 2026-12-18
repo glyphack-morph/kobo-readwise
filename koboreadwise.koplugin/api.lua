@@ -113,7 +113,9 @@ Decision: plain text, as it is. Evidence (2026-12-18):
 - cnnlisboa's fork escapes & < > to entities, with a comment that Reader
   matches against the HTML, but states no test against a real account,
   and its own matcher says Reader "may wrap" what it sends.
-Neither was checked from this plugin. If the owner's account shows that a
+A real account (2026-12-18) lists passages as plain text, with & and
+typographic quotes as they are, which fits. Creating was not tried against
+one. If the owner's account shows that a
 passage with & or < is rejected (400) while others are placed, change this
 to: return (text:gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 ]]
@@ -121,31 +123,19 @@ function Api.passage(text)
     return text
 end
 
--- Fields of a highlight document in the list that may carry its passage,
--- the first present wins. The API page does not show a highlight document.
--- Reader's own CLI (npm @readwise/cli, tui/app.ts) reads a highlight's text
--- from `text`, `summary` or `content`; cnnlisboa's importer reads `content`
--- first (then html_content, then title), and Reader's create takes the
--- passage as `content`. html_content is HTML, not the passage's text, so it
--- is not used.
-Api.HIGHLIGHT_TEXT_FIELDS = { "content", "text", "title" }
-
 -- A highlight document from list() (category highlight) as
--- { id, parent_id, text, note, offset, updated_at }. note is "" when there
--- is none; text is nil when no field carries it.
+-- { id, parent_id, text, note, offset, updated_at }. As a real account
+-- returns it (2026-12-18): the passage is in `content`, plain text, its
+-- paragraphs separated by one or more line breaks; `notes` is the note
+-- (Reader also lists it as a document of category note whose parent is the
+-- highlight); `highlight_offset` is near the passage's place in the
+-- parent's text, not exactly on it; title, author and summary are empty.
+-- note is "" when there is none; text is nil when there is no passage.
 function Api.highlight(doc)
-    local text
-    for _, field in ipairs(Api.HIGHLIGHT_TEXT_FIELDS) do
-        local v = doc[field]
-        if type(v) == "string" and v ~= "" then
-            text = v
-            break
-        end
-    end
     return {
         id = doc.id,
         parent_id = doc.parent_id,
-        text = text,
+        text = type(doc.content) == "string" and doc.content ~= "" and doc.content or nil,
         note = type(doc.notes) == "string" and doc.notes or "",
         offset = tonumber(doc.highlight_offset),
         updated_at = doc.updated_at,

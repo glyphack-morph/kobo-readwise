@@ -894,6 +894,11 @@ local function head_block(doc, titled)
     return table.concat(parts)
 end
 
+-- Where the article is in the built document, as KOReader names places
+-- (an xpointer): the second div of the body below, after the title block.
+-- Kodoc.book counts the characters of the text from it.
+Epub.ARTICLE = "/body/DocFragment/body/div[2]"
+
 local function content_document(doc, body, titled)
     local lang = language_tag(doc.language)
     return table.concat({

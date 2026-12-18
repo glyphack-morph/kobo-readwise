@@ -2,7 +2,7 @@
 
 A KOReader plugin that keeps your Readwise Reader inbox on the e-reader and syncs both ways: reading position, highlights with their notes, document tags, the document note, and "finished" (archived in Reader). You read offline; one Sync does everything when you are online.
 
-Status: since v0.2.0 the plugin has everything below. It was tested in a real KOReader (the Linux build, off screen) against a stand-in Readwise server, see [bench/](bench/README.md). It has not yet run against a real Readwise account or on a Kobo; if something is off there, `tools/readwise_probe.py` shows what Reader really answers, and the fix arrives with Readwise > Update.
+Status: since v0.2.0 the plugin has everything below. It was tested in a real KOReader (the Linux build, off screen) against a stand-in Readwise server, see [bench/](bench/README.md). What Reader returns was compared with a real account on 2026-12-18 (`tools/readwise_probe.py`, read-only), and the stand-in answers in those shapes. The plugin has not yet written to a real account or run on a Kobo; if something is off there, the fix arrives with Readwise > Update.
 
 License: AGPL-3.0, like KOReader and kobo-draw. The updater, the HTTPS client and the test runner come from [kobo-draw](https://github.com/glyphack-morph/kobo-draw).
 
@@ -88,7 +88,7 @@ id               Reader document id
 file             path of the EPUB on the device; nil when it is not on the device
 title, author, category, source_url, site_name, word_count, created_at, saved_at
 text_length      characters of the document's text (Epub.build), to turn a highlight's
-                 offset into "how far into the book"
+                 offset into "how far into the text"
 tags             list of tag names, as last seen in Reader
 note             the document note, as last seen in Reader
 progress         reading position (0..1) both sides last agreed on; nil before the first sync of it
@@ -146,7 +146,7 @@ Every module takes what it needs from outside as arguments, so tests pass fakes.
 3. **Each document on the device**, one after the other, the store saved after each:
    1. Read KOReader's side (`Kodoc.read`). A file that is gone was deleted by hand: the record is marked `removed`.
    2. Highlights: `Highlights.plan{ known, here, there, lost }` and its actions carried out in order: link, create in Reader, send, take or merge a note, delete in Reader, import as pending, forget. A highlight Reader refuses goes to `rejected`; one Reader no longer has (404) becomes `gone`.
-   3. When the book is open, pending highlights are placed now (`Placement.find`, `Kodoc.add`); otherwise when it is next opened.
+   3. When the book is open, pending highlights are placed now (`Placement.find`, `Kodoc.add`); otherwise when it is next opened. A passage the book has several times, a single word above all, goes on the whole word (not the same letters inside a longer word) nearest to Reader's offset, counted in characters of the article; places in the title block do not count.
    4. Position (`Position.decide`): send, or take. A taken position is jumped to at once in the open book, else kept as `remote_progress` for the next open (also for a book never opened here). No position is sent for a PDF.
    5. Tags and note: edits made on the device are merged three ways with what Reader has now (a tag added or removed on either side stays added or removed; a note changed on both sides keeps both texts) and sent; without edits the record takes Reader's.
    6. Finished on the device, or Archive or Move to Later chosen: when everything above went through, the document is moved in Reader.
@@ -178,10 +178,11 @@ Reader keeps one number per document, `reading_progress` from 0 to 1. The device
 
 ### Reader API facts this relies on
 
-From https://readwise.io/reader_api as read on 2026-12-18. Not yet tried against a real account from this plugin.
+From https://readwise.io/reader_api as read on 2026-12-18. What the list returns was compared with a real account that day; creating, changing and deleting were not tried against one.
 
 - `GET /api/v3/list/` with `location`, `category`, `updatedAfter`, `id`, `withHtmlContent`, `limit`, `pageCursor`. 20 requests a minute.
-- Highlights are documents with `category = highlight` and `parent_id`; `notes` is the highlight's note, `highlight_offset` the character offset in the parent's plain text.
+- Highlights are documents with `category = highlight` and `parent_id`. In the real account: the passage is in `content`, as plain text, its paragraphs separated by one or more line breaks; `notes` is the highlight's note (also listed as a document of category `note` whose parent is the highlight); title and author are empty. `highlight_offset` is near the passage's place in the parent's plain text, not on it: 4 to 12 characters off in texts of 30,000 for highlights made in Reader's apps, some 2,400 off for one made with the browser extension. `highlight_location` is a DOM position and is missing on some. The list has no filter by parent (`parent_id` is ignored), so all highlights are listed once, and after that only the changed ones.
+- PDFs and EPUBs come with `html_content` too.
 - `POST /api/v3/save/` with `parent_id`, `content`, `notes` creates a highlight; 400 when the passage is not found; 200 with the existing highlight when it is already there. 50 a minute.
 - `PATCH /api/v3/update/<id>/` takes `reading_progress` (not for PDFs), `location` (`archive`), `tags` (replaces all), `notes`. On a highlight only `notes` and `tags`. 50 a minute.
 - `DELETE /api/v3/delete/<id>/`. `GET /api/v3/tags/`. A 429 answer carries `Retry-After`.
@@ -193,6 +194,6 @@ luajit koboreadwise.koplugin/tests/run.lua          # unit tests, KOReader and t
 luajit koboreadwise.koplugin/tests/run.lua --smoke  # also the slower smoke_*.lua
 ```
 
-`bench/` runs the plugin in a real KOReader (Linux build, off screen) against a stand-in Readwise server: `bench/run.sh bench/scenarios/sync.lua` is the whole Sync end to end, `sync_trouble.lua` the failures. See bench/README.md.
+`bench/` runs the plugin in a real KOReader (Linux build, off screen) against a stand-in Readwise server: `bench/run.sh bench/scenarios/sync.lua` is the whole Sync end to end, `sync_trouble.lua` the failures. `words.lua` is single words and the shapes of a real account. See bench/README.md.
 
 Release: push `main` and a tag `v*`. The workflow tests, zips the plugin stamped with the tag, and publishes it with its checksum. A tag with a dash (`v0.2.0-test.1`) is a test version, published as a pre-release.

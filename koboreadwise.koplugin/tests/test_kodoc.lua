@@ -104,6 +104,9 @@ local function highlight(datetime, pos0, pos1, text, extra)
     return item
 end
 
+local ARTICLE = require("koboreadwise.epub").ARTICLE
+local HEAD = "/body/DocFragment/body/div[1]"
+
 -- An open book in a fake ReaderUI.
 local function open_ui(e, annotations)
     local ui = { events = {}, stack = 0, saved = 0, rolling = {} }
@@ -118,9 +121,26 @@ local function open_ui(e, annotations)
         findAllText = function(self, pattern, ci, ctx, max, regex, flags)
             self.find_args = { pattern, ci, ctx, max, regex, flags }
             if pattern == "none" then return nil end
+            if pattern == "word" then
+                -- In the title block, inside "words", and a word of its own.
+                return {
+                    { start = HEAD .. "/p/text().3", ["end"] = HEAD .. "/p/text().7" },
+                    { start = ARTICLE .. "/p[1]/text().0", ["end"] = ARTICLE .. "/p[1]/text().4",
+                        matched_word_suffix = "s" },
+                    { start = ARTICLE .. "/p[2]/text().9", ["end"] = ARTICLE .. "/p[2]/text().13",
+                        prev_text = "a ", next_text = " of" },
+                }
+            end
             return { { start = "/body/p[1]/text().0", ["end"] = "/body/p[1]/text().5" } }
         end,
-        getTextFromXPointers = function(_, a, b) return "text " .. a .. " " .. b end,
+        isXPointerInDocument = function(self, xp) return self.built and xp == ARTICLE end,
+        getTextFromXPointers = function(self, a, b)
+            if self.built and a == ARTICLE then
+                -- 26 characters, two of them of two bytes.
+                return "na\195\175ve caf\195\169 and twenty more"
+            end
+            return "text " .. a .. " " .. b
+        end,
         compareXPointers = function(_, a, b)
             if a == b then return 0 end
             return a < b and 1 or -1
@@ -421,16 +441,31 @@ T.case("book: the adapter over the open document", with_env(function(e)
     local book = Kodoc.book(ui)
     local hits = book.find("Hello")
     T.same(hits, { { start = "/body/p[1]/text().0", finish = "/body/p[1]/text().5" } })
-    T.same(ui.document.find_args, { "Hello", false, 0, Kodoc.MAX_HITS, false, Kodoc.SEARCH_FLAGS })
+    T.same(ui.document.find_args, { "Hello", false, 1, Kodoc.MAX_HITS, false, Kodoc.SEARCH_FLAGS })
     T.eq(ui.document.cleared, 1, "the search selection is cleared")
     T.same(book.find("none"), {})
     T.eq(book.text("/a", "/b"), "text /a /b")
     T.eq(book.before("/a", "/b"), true)
     T.eq(book.before("/b", "/a"), false)
     T.eq(book.before("/a", "/a"), false)
-    T.near(book.ratio("/a"), 0.25)
+    T.near(book.ratio("/a"), 0.25, nil, "not a book of this plugin: how far down the page")
+    T.near(book.rough("/a"), 0.25)
     T.eq(Kodoc.book(nil), nil)
     T.eq(Kodoc.book({}), nil)
+end))
+
+T.case("book: in a book this plugin built, hits are in the article and places are counted in its characters", with_env(function(e)
+    local ui = open_ui(e)
+    ui.document.built = true
+    local book = Kodoc.book(ui, 104)
+    T.same(book.find("word"), {
+        { start = ARTICLE .. "/p[1]/text().0", finish = ARTICLE .. "/p[1]/text().4", suffix = true },
+        { start = ARTICLE .. "/p[2]/text().9", finish = ARTICLE .. "/p[2]/text().13" },
+    }, "the hit in the title block is left out; the one inside a longer word says so")
+    T.near(book.ratio(ARTICLE .. "/p[2]/text().9"), 0.25, nil, "26 characters of 104")
+    T.near(book.rough(ARTICLE .. "/p[2]/text().9"), 0.25)
+    T.near(Kodoc.book(ui, 10).ratio("/x"), 1, nil, "never more than 1")
+    T.near(Kodoc.book(ui).ratio("/x"), 0.25, nil, "without the text's length: how far down the page")
 end))
 
 T.case("jump: location stack first, then the page", with_env(function(e)
