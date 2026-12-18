@@ -218,9 +218,9 @@ local function new_report()
     return {
         ok = true,
         stopped = nil,
-        sent = { highlights = 0, notes = 0, deleted = 0, positions = 0, edits = 0, moved = 0 },
+        sent = { links = 0, highlights = 0, notes = 0, deleted = 0, positions = 0, edits = 0, moved = 0 },
         taken = { documents = 0, highlights = 0, notes = 0, positions = 0 },
-        placed = 0, unplaced = 0, pending = 0,
+        placed = 0, unplaced = 0, pending = 0, links = 0,
         removed = 0,
         problems = {},
     }
@@ -290,6 +290,33 @@ local function save(run)
     local ok, err = run.store:save()
     if not ok then
         stop("save", "the library could not be saved: " .. tostring(err), "documents")
+    end
+end
+
+--[[
+Sends the links the owner saved for Reader (Store:links), before the inbox
+is read, so that a page Reader has already made a document of comes down
+in this same sync (Reader fetches a saved page on its own time, so it
+can also be a later one; download() says so). A link is taken off the
+list once Reader has it. One that Reader refuses is taken off too and named in the report: it would be
+refused again. Any other failure stops the sync with the links still
+waiting.
+]]
+local function send_links(run)
+    local waiting = {}
+    for i, url in ipairs(run.store:links()) do
+        waiting[i] = url
+    end
+    for i, url in ipairs(waiting) do
+        run.ctx.progress(string.format("Saving link %d of %d", i, #waiting))
+        local r = request(run, "links", function() return run.ctx.api:save_url(url) end)
+        run.store:remove_link(url)
+        if r.ok then
+            run.report.sent.links = run.report.sent.links + 1
+            run.saved[r.id] = true
+        else
+            problem(run, nil, "Reader refused a link (" .. quote(r.error or r.kind, Sync.REASON_CHARS) .. "): " .. url)
+        end
     end
 end
 
@@ -883,7 +910,8 @@ local function download_one(run, doc, folder, label)
         elseif built.kind == "no_content" then
             run.store:put({ id = doc.id, title = doc.title, author = doc.author, category = doc.category,
                 created_at = doc.created_at, updated_at = doc.updated_at, skipped = "no_content" })
-            problem(run, doc, "Reader has no text for this document")
+            problem(run, doc, run.saved[doc.id] and "Reader is still fetching this page. It comes down at a later Sync"
+                or "Reader has no text for this document")
         else
             problem(run, doc, "Could not make the book (" .. tostring(built.error or built.kind) .. ")")
             run.unhandled = true
@@ -974,6 +1002,7 @@ local function finish_cursor(run)
 end
 
 local function count_waiting(run)
+    run.report.links = #run.store:links()
     for _, record in run.store:each() do
         for _, entry in pairs(record.highlights or {}) do
             if entry.state == "pending" then
@@ -990,9 +1019,10 @@ function Sync.run(ctx)
     local run = {
         ctx = ctx, store = ctx.store, report = new_report(),
         inbox = {}, order = {}, to_download = {},
-        fetched = {}, fetch_for = {}, confirmed = {}, moved = {},
+        fetched = {}, fetch_for = {}, confirmed = {}, moved = {}, saved = {},
     }
     local ok, err = pcall(function()
+        send_links(run)
         list_inbox(run)
         fetch_highlights(run)
         sync_documents(run)

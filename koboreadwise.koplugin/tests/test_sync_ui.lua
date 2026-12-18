@@ -255,6 +255,10 @@ T.case("the report: every count that is not zero, nothing to do, a stop with its
         "Highlights not found in the text: 1",
     }, "\n"))
 
+    text = SyncUI.report_text(report{ links = 1,
+        sent = { links = 2, highlights = 0, notes = 0, deleted = 0, positions = 0, edits = 0, moved = 0 } })
+    T.eq(text, "Sync finished.\n\nLinks saved to Reader: 2\n\nLinks that wait for the next Sync: 1")
+
     -- What waits is how things stand, not something this sync did.
     text = SyncUI.report_text(report{ pending = 7 })
     T.eq(text, "Sync finished.\nNothing had changed on either side.\n\nHighlights that wait for their book to be opened: 7")

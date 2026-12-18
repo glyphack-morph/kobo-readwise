@@ -1,7 +1,7 @@
 --[[
 An in-memory Readwise Reader account behind the same interface as Api
-(api.lua): list, create_highlight, update, delete, with the same result
-shapes and failure kinds. For the sync tests.
+(api.lua): list, create_highlight, save_url, update, delete, with the same
+result shapes and failure kinds. For the sync tests.
 
   local reader = FakeReader.new()
   reader:add_doc{ id = "d1", title = "A", html = "<p>Some text.</p>" }
@@ -147,6 +147,24 @@ end
 
 local function plain(html)
     return (html or ""):gsub("<[^>]*>", " "):gsub("%s+", " ")
+end
+
+-- A link saved to Reader becomes a document in the inbox; a URL it has
+-- already is answered with that document.
+function FakeReader:save_url(url)
+    local f = self:enter("save_url", url)
+    if f then return f end
+    for _, id in ipairs(self.order) do
+        local d = self.docs[id]
+        if d and d.source_url == url and not d.parent_id then
+            return { ok = true, id = d.id, existed = true }
+        end
+    end
+    self.n = self.n + 1
+    -- reader.fetching = true: Reader has not fetched the page yet.
+    local doc = self:add_doc{ id = "saved" .. self.n, title = "Saved " .. self.n, source_url = url,
+        html = self.fetching and "" or nil }
+    return { ok = true, id = doc.id }
 end
 
 function FakeReader:create_highlight(h)

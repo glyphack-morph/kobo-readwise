@@ -2,7 +2,7 @@
 
 A KOReader plugin that keeps your Readwise Reader inbox on the e-reader and syncs both ways: reading position, highlights with their notes, document tags, the document note, and "finished" (archived in Reader). You read offline; one Sync does everything when you are online.
 
-Status: since v0.2.0 the plugin has everything below. It was tested in a real KOReader (the Linux build, off screen) against a stand-in Readwise server, see [bench/](bench/README.md). What Reader returns was compared with a real account on 2026-12-18 (`tools/readwise_probe.py`, read-only), and the stand-in answers in those shapes. The plugin has not yet written to a real account or run on a Kobo; if something is off there, the fix arrives with Readwise > Update.
+Status: since v0.2.0 the plugin has everything below (saving a link since v0.2.3). It was tested in a real KOReader (the Linux build, off screen) against a stand-in Readwise server, see [bench/](bench/README.md). What Reader returns was compared with a real account on 2026-12-18 (`tools/readwise_probe.py`, read-only), and the stand-in answers in those shapes. The plugin has not yet written to a real account or run on a Kobo; if something is off there, the fix arrives with Readwise > Update.
 
 License: AGPL-3.0, like KOReader and kobo-draw. The updater, the HTTPS client and the test runner come from [kobo-draw](https://github.com/glyphack-morph/kobo-draw).
 
@@ -13,6 +13,7 @@ License: AGPL-3.0, like KOReader and kobo-draw. The updater, the HTTPS client an
 - A highlight made in KOReader, with its note, becomes a highlight on the same document in Reader. Note edits and deletions follow.
 - Highlights that already exist in Reader are placed in the book as normal KOReader highlights with their notes. One that cannot be found in the text is listed under "Highlights not placed", never dropped.
 - Document tags and the document note can be edited on the device, offline too.
+- A link in a book can be saved to Reader: tap it and choose Save to Readwise. It works offline and is sent at the next sync.
 - Marking a document finished archives it in Reader at the next sync and removes it from the device. So does Archive in the Readwise menu, for a document you do not want to finish. A document you move out of the Inbox in Reader leaves the device at the next sync.
 - Everything is in one folder, opened with Readwise > Library.
 - Updates over Wi-Fi from GitHub releases: Readwise > Update.
@@ -54,6 +55,7 @@ Everything is under the tools tab (the wrench) > Readwise, the first entry there
 - **Highlights**: highlight and add notes the normal KOReader way. At the next Sync they are in Reader. Highlights and notes made in Reader appear in the book the next time it is opened after a Sync. Deleting a highlight on the Kobo deletes it in Reader. (Reader's API does not say when a highlight was deleted in Reader, so that one stays on the Kobo until you delete it there too.)
 - **Reading position**: where you stopped goes to Reader at Sync. When you read further in Reader, the book opens at that place after the next Sync, with "Moved to your place in Reader."; KOReader's Back returns to where it was.
 - **With a document open** the menu also has **Tags** (tick the ones you want, or New tag), **Note** (the document note), **Archive at the next sync** and **Move to Later at the next sync**. They work offline and are sent at the next Sync.
+- **Links**: tap a link in a book. KOReader's link dialog has **Save to Readwise** (in any book, not only the Readwise ones). The link waits on the Kobo, so this works without Wi-Fi, and the next Sync saves it to your Reader Inbox like any other saved page; once Reader has fetched the page, it comes down to the Kobo with the rest of the Inbox (in that same Sync or the one after). While links wait, the menu shows "Links to save at the next Sync" with their number; tap it to see them.
 - **Finished**: mark the book as finished in KOReader (the end of book dialog, or Book status). At the next Sync it is archived in Reader and leaves the Kobo. A document you archive, move or delete in Reader leaves the Kobo at the next Sync as well. The document that is open during a Sync stays until the Sync after it was closed.
 - **Highlights not placed** lists what needs a look: a highlight from Reader whose text could not be found in the book, or one made on the Kobo that Reader refused. While Reader refuses a highlight in a document, that file is kept on the Kobo so the highlight is not lost.
 - **Settings > Types to download** switches kinds of documents off (videos are off).
@@ -113,7 +115,7 @@ removed          true when the owner deleted the file on the device: not downloa
 
 The link between a KOReader highlight and a Reader highlight is the field `rw_id` on the KOReader annotation item itself (KOReader keeps unknown fields). The record's `highlights` holds the last agreed note, for the three way comparison.
 
-The store also keeps `cursors.highlights_after`, the newest `updated_at` among the highlights fetched from Reader so far (Reader's clock, never the device's).
+The store also keeps `cursors.highlights_after`, the newest `updated_at` among the highlights fetched from Reader so far (Reader's clock, never the device's), and `links`, the URLs the owner chose Save to Readwise for that the next sync sends, oldest first.
 
 ### Modules (prefix `koboreadwise.`, see loader.lua)
 
@@ -125,7 +127,7 @@ Every module takes what it needs from outside as arguments, so tests pass fakes.
 | `tls`, `verified_tls`, `json`, `jsoncodec` | from kobo-draw, unchanged | |
 | `updater`, `update_ui` | self-update from GitHub releases, from kobo-draw | plugin folder |
 | `settings` | the owner's choices: token, folder, skipped categories. One table of defaults and validation. | KOReader settings |
-| `api` | the Readwise endpoints, nothing else: list (one page), create_highlight, update, delete, tags, check_token. Waits out a 429 through the `wait(seconds)` function it is given. | `https` |
+| `api` | the Readwise endpoints, nothing else: list (one page), create_highlight, save_url, update, delete, tags, check_token. Waits out a 429 through the `wait(seconds)` function it is given. | `https` |
 | `store` | the records above | one file |
 | `epub` | `Epub.build{...}`: Reader's HTML and its pictures into one EPUB file, text untouched | files |
 | `kodoc` | the only module that reads or changes KOReader's side of a book: highlights, position, finished, for the open book (live) or a closed one (sidecar) | KOReader |
@@ -135,12 +137,13 @@ Every module takes what it needs from outside as arguments, so tests pass fakes.
 | `sync` | the one sync engine: runs the steps in order and returns a report | all of the above |
 | `sync_ui` | Sync on screen: progress, stopping, the pause Reader asks for, the report; what happens when a book opens; the sync engine's link to the real KOReader | KOReader widgets |
 | `menu`, `dialogs` | the Readwise menu, tag picker, note editor, the list of highlights not placed | KOReader widgets |
-| `main` | plugin entry: registers the menu and actions, applies a fetched position and places pending highlights when a book opens | |
+| `main` | plugin entry: registers the menu, the actions and the Save to Readwise button of KOReader's link dialog, applies a fetched position and places pending highlights when a book opens | |
 
 ### The sync steps (`sync.lua`)
 
 `Sync.run(ctx)` does everything and returns a report; `Sync.place_pending(ctx, id)` and `Sync.apply_position(ctx, id)` are the two things that also happen when a book is opened (main.lua calls them).
 
+0. **Send the saved links** (`Store:links`), before anything is read, so a page Reader has already fetched comes down in this same sync. A link leaves the list once Reader has it (201, or 200 when Reader had that URL already). One Reader refuses (4xx) leaves the list too and is named in the report, since it would be refused again. Any other failure stops the sync with the links still waiting. Reader fetches a saved page on its own time: one that has no text yet when step 4 asks for it is reported as "Reader is still fetching this page" and comes down at the sync after Reader has it.
 1. **List the inbox.** `location=new`, all pages, without text. A failure stops the sync (nothing else is safe to decide without it).
 2. **Fetch Reader's changed highlights.** `category=highlight`, `updatedAfter` = the earlier of the cursor and the `created_at` of the oldest document whose highlights were never asked for (a new download, or the first sync). Grouped by `parent_id`; highlights of documents that are neither on the device nor about to be downloaded are ignored. The cursor becomes the newest `updated_at` seen, never moves back, and moves only at the end of a sync in which every document was handled, so a sync that stops early fetches the same highlights again.
 3. **Each document on the device**, one after the other, the store saved after each:
@@ -164,9 +167,12 @@ Tools > Readwise:
 - Sync: everything, in the order above, with a report at the end.
 - For the open document: Tags, Note, Archive, Move to Later. Archive and Move to Later are remembered offline and carried out at the next sync, after which the document leaves the device.
 - Highlights not placed: highlights from Reader not found in a book's text, and highlights made here that Reader refused, by document.
+- Links to save at the next Sync: N. Only there while links wait; shows them.
 - Settings (access token, types) and Update.
 
 The token from the computer: a text file named `readwise-token.txt` holding only the token, put at the top level of the device's storage over USB (on a Kobo that is `/mnt/onboard`, KOReader's `Device.home_dir`) or in the Readwise folder. The plugin looks for it when the Readwise menu opens and when Sync starts, keeps the token in its settings and removes the file, so the token does not stay in a visible file. Settings > Token also takes it typed on the device.
+
+Save to Readwise is not in this menu but in the dialog KOReader shows for a tapped link to the web (`ReaderLink:addToExternalLinkDialog`, as the Wallabag plugin does), for http and https links only. `Menu.save_link` puts the URL in the store and says so; nothing is asked of the network until Sync.
 
 Highlighting needs no button of its own: a normal KOReader highlight in a book of the Readwise folder is sent to Reader, because the record knows which Reader document the file is.
 
@@ -184,6 +190,7 @@ From https://readwise.io/reader_api as read on 2026-12-18. What the list returns
 - Highlights are documents with `category = highlight` and `parent_id`. In the real account: the passage is in `content`, as plain text, its paragraphs separated by one or more line breaks; `notes` is the highlight's note (also listed as a document of category `note` whose parent is the highlight); title and author are empty. `highlight_offset` is near the passage's place in the parent's plain text, not on it: 4 to 12 characters off in texts of 30,000 for highlights made in Reader's apps, some 2,400 off for one made with the browser extension. `highlight_location` is a DOM position and is missing on some. The list has no filter by parent (`parent_id` is ignored), so all highlights are listed once, and after that only the changed ones.
 - PDFs and EPUBs come with `html_content` too.
 - `POST /api/v3/save/` with `parent_id`, `content`, `notes` creates a highlight; 400 when the passage is not found; 200 with the existing highlight when it is already there. 50 a minute.
+- `POST /api/v3/save/` with `url` (and `saved_using`, the source Reader shows) saves a page: Reader fetches it itself, answers 201 with the new document's `id`, or 200 when it has that URL already. Without `location` the document goes to `new`, the Inbox.
 - `PATCH /api/v3/update/<id>/` takes `reading_progress` (not for PDFs), `location` (`archive`), `tags` (replaces all), `notes`. On a highlight only `notes` and `tags`. 50 a minute.
 - `DELETE /api/v3/delete/<id>/`. `GET /api/v3/tags/`. A 429 answer carries `Retry-After`.
 

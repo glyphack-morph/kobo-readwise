@@ -304,3 +304,28 @@ T.case("real_fs: save and load a file on disk", function()
     os.remove(path .. ".bak")
     os.remove(base)
 end)
+
+T.case("links that wait: added once, kept in order, saved and loaded, removed", function()
+    local fs = fake_fs()
+    local path = new_path()
+    local s = assert(Store.open({ path = path, fs = fs, codec = codec }))
+    T.same(s:links(), {})
+    T.eq(s:add_link("https://example.org/a"), true)
+    T.eq(s:add_link("https://example.org/b"), true)
+    T.eq(s:add_link("https://example.org/a"), false, "it already waits")
+    T.eq(s:save(), true)
+    fs.files[path .. "y"] = fs.files[path]
+    local s2 = assert(Store.open({ path = path .. "y", fs = fs, codec = codec }))
+    T.same(s2:links(), { "https://example.org/a", "https://example.org/b" })
+    T.eq(s2:remove_link("https://example.org/a"), true)
+    T.eq(s2:remove_link("https://example.org/a"), false)
+    T.same(s2:links(), { "https://example.org/b" })
+    s2:remove_link("https://example.org/b")
+    T.eq(s2:save(), true)
+    T.truthy(fs.files[path .. "y"]:find('"links":[]', 1, true), "an empty list is written as a list")
+    -- A library written before links existed has none.
+    fs.files[path .. "z"] = '{"version":1,"records":{},"cursors":{}}'
+    T.same(assert(Store.open({ path = path .. "z", fs = fs, codec = codec })):links(), {})
+    fs.files[path .. "w"] = '{"version":1,"records":{},"cursors":{},"links":"x"}'
+    T.eq(Store.open({ path = path .. "w", fs = fs, codec = codec }), nil, "links that are not a list: not a library")
+end)

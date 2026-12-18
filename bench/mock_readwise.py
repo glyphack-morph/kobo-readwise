@@ -804,8 +804,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
         spec = {k: body[k] for k in ("title", "author", "summary", "image_url", "category", "notes",
                                      "published_date") if k in body}
+        # Reader fetches the page and parses it; here its title and text
+        # are made up, and there at once.
+        page = urllib.parse.urlsplit(body["url"])
+        spec.setdefault("title", (page.netloc + page.path).rstrip("/"))
         spec.update({"source_url": body["url"], "location": body.get("location", "new"),
-                     "tags": body.get("tags", []), "html_content": body.get("html")})
+                     "tags": body.get("tags", []), "source": body.get("saved_using") or "Reader API",
+                     "html_content": body.get("html") or "<p>The page at %s, as Reader would have parsed it.</p>"
+                                     % html.escape(body["url"])})
         doc = lib._add_fixture_doc(spec)
         self._send(201, {"id": doc["id"], "url": doc["url"]})
 

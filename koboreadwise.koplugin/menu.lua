@@ -445,6 +445,40 @@ function Menu.settings(plugin)
     }
 end
 
+-- A link to the web, as KOReader gives one from a book.
+function Menu.is_web_link(url)
+    return type(url) == "string" and url:match("^[hH][tT][tT][pP][sS]?://[^%s]+$") ~= nil
+end
+
+--[[
+The owner tapped a link in a book and chose Save to Readwise: the link
+waits in the library and the next Sync sends it (Sync's send_links), so it
+works without Wi-Fi like everything else. Says what happened.
+]]
+function Menu.save_link(plugin, url)
+    local store, err = SyncUI.store(plugin)
+    if not store then
+        Dialogs.tell(T(_("The link was not saved: %1"), tostring(err)))
+        return false
+    end
+    if not Menu.is_web_link(url) then
+        Dialogs.tell(_("Only links to the web (http or https) can be saved to Readwise."))
+        return false
+    end
+    if not store:add_link(url) then
+        Dialogs.notice(_("This link already waits for the next Sync."))
+        return false
+    end
+    local saved, save_err = store:save()
+    if not saved then
+        store:remove_link(url)
+        Dialogs.tell(T(_("The link was not saved: %1"), tostring(save_err)))
+        return false
+    end
+    Dialogs.notice(_("Saved for Readwise. It goes to Reader at the next Sync."))
+    return true
+end
+
 -- The entries of the Readwise menu, built each time it opens. That is
 -- also when a token file is looked for.
 function Menu.items(plugin)
@@ -486,6 +520,17 @@ function Menu.items(plugin)
             Dialogs.show_text(_("Highlights not placed"), (strays()))
         end,
     }
+    -- Only there while links wait.
+    local store = SyncUI.store(plugin)
+    if store and #store:links() > 0 then
+        items[#items + 1] = {
+            text = T(_("Links to save at the next Sync: %1"), #store:links()),
+            keep_menu_open = true,
+            callback = function()
+                Dialogs.show_text(_("Links to save at the next Sync"), table.concat(store:links(), "\n\n"))
+            end,
+        }
+    end
     items[#items + 1] = {
         text = _("Settings"),
         sub_item_table_func = function() return Menu.settings(plugin) end,

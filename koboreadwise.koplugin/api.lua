@@ -357,6 +357,31 @@ function Api:create_highlight(h)
     return { ok = true, id = doc.id, existed = r.status == 200 or nil }
 end
 
+-- What Reader shows as the source of a link saved from here.
+Api.SAVED_USING = "KOReader"
+
+--[[
+Saves a link (a URL) to Reader, which fetches the page and makes a
+document of it. No location is sent, so it goes where Reader puts a new
+document by default: the Inbox, which is what this plugin syncs. Reader
+answers 201, or 200 when it has that URL already.
+Returns { ok = true, id, existed }.
+]]
+function Api:save_url(url)
+    local r = self:request("POST", "/api/v3/save/", { url = url, saved_using = Api.SAVED_USING })
+    if not r.ok then
+        return r
+    end
+    local doc, bad = self:decode(r)
+    if not doc then
+        return bad
+    end
+    if type(doc.id) ~= "string" or doc.id == "" then
+        return failure("bad_reply", { status = r.status, error = "Reader saved the link without an id" })
+    end
+    return { ok = true, id = doc.id, existed = r.status == 200 or nil }
+end
+
 -- Changes the fields of a document or highlight (reading_progress,
 -- location, tags, notes, seen). tags replaces all tags, so an empty list
 -- is sent as [] to clear them.

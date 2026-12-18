@@ -247,6 +247,25 @@ T.case("create_highlight: a 2xx without an id is bad_reply", function()
     T.eq(api:create_highlight({ parent_id = "d", content = "p" }).kind, "bad_reply")
 end)
 
+T.case("save_url: POST /api/v3/save/ with the URL and where it was saved from; 201 new, 200 already there", function()
+    local api, https = new_api({
+        { status = 201, body = '{"id":"d9","url":"https://read.readwise.io/read/d9"}' },
+        { status = 200, body = '{"id":"d9","url":"https://read.readwise.io/read/d9"}' },
+        { status = 400, body = '{"url":["Enter a valid URL."]}' },
+        { status = 201, body = '{"url":"x"}' },
+    })
+    T.same(api:save_url("https://example.org/a?b=1&c=2"), { ok = true, id = "d9" })
+    local c = https.calls[1]
+    T.eq(c.method, "POST")
+    T.eq(c.url, "https://readwise.io/api/v3/save/")
+    T.same(codec.decode(c.body), { url = "https://example.org/a?b=1&c=2", saved_using = "KOReader" })
+    T.same(api:save_url("https://example.org/a?b=1&c=2"), { ok = true, id = "d9", existed = true })
+    local r = api:save_url("nonsense")
+    T.eq(r.kind, "rejected")
+    T.truthy(r.error:find("Enter a valid URL", 1, true))
+    T.eq(api:save_url("https://example.org/x").kind, "bad_reply")
+end)
+
 T.case("Api.passage sends the text as it is (see the evidence in api.lua)", function()
     T.eq(Api.passage("Q&A <b> \"x\""), "Q&A <b> \"x\"")
 end)

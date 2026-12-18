@@ -11,6 +11,7 @@ L.sync(name)         taps Readwise > Sync in the real menu of what is on
 L.start_sync()       only the tap; L.wait_report(name) is the rest
 L.expect_report()    before a sync started some other way, then
                      L.wait_report(name)
+L.store()            the library
 L.record(id)         the library's record of a document
 L.reader()           the stand-in's documents and highlights by id, and
                      its request log
@@ -95,8 +96,12 @@ return function(B)
         return p
     end
 
+    function L.store()
+        return assert(SyncUI.store(first_plugin))
+    end
+
     function L.record(id)
-        return assert(SyncUI.store(first_plugin)):get(id)
+        return L.store():get(id)
     end
 
     function L.problems(report)

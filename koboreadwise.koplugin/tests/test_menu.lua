@@ -419,3 +419,33 @@ T.case("Sync from the menu: the menu closes, a token file is taken first, then t
     SyncUI.run = run
     T.same(order, { "close menu", "run with token false", "run with token true" })
 end)
+
+T.case("Save to Readwise: the link waits in the library, once, and the menu lists what waits", function()
+    local p = plugin()
+    T.eq(Menu.save_link(p, "https://example.org/essay?x=1#part"), true)
+    T.truthy(all_text():find("Saved for Readwise. It goes to Reader at the next Sync.", 1, true))
+    local store = assert(SyncUI.store(p))
+    T.same(store:links(), { "https://example.org/essay?x=1#part" })
+    ui.shown = {}
+    T.eq(Menu.save_link(p, "https://example.org/essay?x=1#part"), false)
+    T.truthy(all_text():find("already waits", 1, true))
+    T.eq(Menu.save_link(p, "http://example.org/two"), true)
+    T.eq(#store:links(), 2)
+    local items = Menu.items(p)
+    T.same(texts(items), { "Library", "Sync", "Highlights not placed: none", "Links to save at the next Sync: 2", "Settings" })
+    ui.shown = {}
+    items[4].callback()
+    T.eq(top().text, "https://example.org/essay?x=1#part\n\nhttp://example.org/two")
+end)
+
+T.case("Save to Readwise: only links to the web", function()
+    local p = plugin()
+    for _, url in ipairs({ "mailto:someone@example.org", "ftp://example.org/file", "chapter2.xhtml#note", "https://", "", "https://exa mple.org" }) do
+        ui.shown = {}
+        T.eq(Menu.save_link(p, url), false, url)
+        T.truthy(all_text():find("Only links to the web", 1, true), url)
+    end
+    T.eq(Menu.save_link(p, nil), false)
+    T.same(assert(SyncUI.store(p)):links(), {})
+    T.eq(Menu.is_web_link("HTTPS://Example.org/A"), true)
+end)

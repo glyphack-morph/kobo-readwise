@@ -162,6 +162,7 @@ end
 local function counts(report)
     local sent, taken = report.sent or {}, report.taken or {}
     return {
+        { sent.links, _("Links saved to Reader") },
         { taken.documents, _("Documents downloaded") },
         { report.removed, _("Documents that left the device") },
         { sent.highlights, _("Highlights sent to Reader") },
@@ -180,6 +181,7 @@ end
 -- The lines that say how things stand, whatever this sync did.
 local function standing(report)
     return {
+        { report.links, _("Links that wait for the next Sync") },
         { report.pending, _("Highlights that wait for their book to be opened") },
         { report.unplaced, _("Highlights not found in the text") },
     }

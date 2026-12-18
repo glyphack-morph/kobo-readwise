@@ -1,7 +1,7 @@
 --[[
 The library: one record per Reader document (see "One record per document"
-in the README) and the sync cursors, in one JSON file,
-<KOReader data dir>/koboreadwise/library.json.
+in the README), the sync cursors and the links that wait to be saved to
+Reader, in one JSON file, <KOReader data dir>/koboreadwise/library.json.
 
 The records hold the only link between the owner's KOReader highlights and
 their Reader highlights, so losing them would make the next sync send
@@ -123,7 +123,8 @@ local function read_library(fs, codec, path)
         return nil, path .. " is damaged: " .. tostring(derr)
     end
     if doc.records ~= nil and type(doc.records) ~= "table"
-        or doc.cursors ~= nil and type(doc.cursors) ~= "table" then
+        or doc.cursors ~= nil and type(doc.cursors) ~= "table"
+        or doc.links ~= nil and type(doc.links) ~= "table" then
         return nil, path .. " is not a library"
     end
     for id, record in pairs(doc.records or {}) do
@@ -133,6 +134,7 @@ local function read_library(fs, codec, path)
     end
     doc.records = doc.records or {}
     doc.cursors = doc.cursors or {}
+    doc.links = doc.links or {}
     return { doc = doc }
 end
 
@@ -149,7 +151,7 @@ local function load(fs, codec, path)
         return backup.doc, "backup"
     end
     if main == "missing" and backup == "missing" then
-        return { version = Store.VERSION, records = {}, cursors = {} }, "new"
+        return { version = Store.VERSION, records = {}, cursors = {}, links = {} }, "new"
     end
     return nil, table.concat({
         err or (path .. " is missing"),
@@ -240,6 +242,33 @@ function Store:set_cursor(name, value)
     self.doc.cursors[name] = value
 end
 
+-- The links (URLs) the owner asked to save to Reader, oldest first, that
+-- the next sync sends.
+function Store:links()
+    return self.doc.links
+end
+
+-- Adds a link to them. False when it already waits.
+function Store:add_link(url)
+    for _, waiting in ipairs(self.doc.links) do
+        if waiting == url then
+            return false
+        end
+    end
+    table.insert(self.doc.links, url)
+    return true
+end
+
+function Store:remove_link(url)
+    for i, waiting in ipairs(self.doc.links) do
+        if waiting == url then
+            table.remove(self.doc.links, i)
+            return true
+        end
+    end
+    return false
+end
+
 -- Writes `data` to `tmp` and checks it arrived whole. true, or nil and why;
 -- on failure the temporary file is removed.
 local function write_checked(fs, tmp, data)
@@ -283,6 +312,7 @@ function Store:save()
     doc.version = Store.VERSION
     doc.records = self.codec.object(doc.records)
     doc.cursors = self.codec.object(doc.cursors)
+    doc.links = self.codec.array(doc.links)
     local encoded, data = pcall(self.codec.encode, doc)
     if not encoded then
         return nil, "cannot write the library: " .. tostring(data)

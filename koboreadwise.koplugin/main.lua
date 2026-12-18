@@ -81,9 +81,32 @@ function Readwise:init()
     -- happens here.
     pcall(pin_to_tools)
     pcall(self.onDispatcherRegisterActions, self)
+    pcall(self.add_link_button, self)
     if self.ui and self.ui.menu then
         self.ui.menu:registerToMainMenu(self)
     end
+end
+
+-- Save to Readwise in the dialog KOReader shows when a link to the web
+-- is tapped in a book (readerlink.lua, addToExternalLinkDialog; the
+-- Wallabag plugin adds its button the same way).
+function Readwise:add_link_button()
+    local link = self.ui and self.ui.link
+    if not (link and link.addToExternalLinkDialog) then
+        return
+    end
+    link:addToExternalLinkDialog("26_koboreadwise", function(this, link_url)
+        return {
+            text = _("Save to Readwise"),
+            show_in_dialog_func = function(url)
+                return require("koboreadwise.menu").is_web_link(url)
+            end,
+            callback = function()
+                UIManager:close(this.external_link_dialog)
+                self:guarded(true, function() require("koboreadwise.menu").save_link(self, link_url) end)
+            end,
+        }
+    end)
 end
 
 -- Sync as an action for gestures and shortcuts.
