@@ -32,6 +32,7 @@ Loader.MODULES = {
     "settings",
     "store",
     "sync",
+    "sync_ui",
     "tls",
     "update_ui",
     "updater",

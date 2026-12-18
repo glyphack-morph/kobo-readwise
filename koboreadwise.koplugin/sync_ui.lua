@@ -1,0 +1,331 @@
+--[[
+Sync on the screen: Wi-Fi, then the sync engine (sync.lua) with a message
+that follows it and can stop it, then a report. Also what happens when a
+book of the library is opened: a position taken from Reader is jumped to
+and highlights that waited for the book are placed.
+
+The engine blocks the screen while it talks to Readwise. It runs inside
+KOReader's Trapper, which shows each progress line and, when the message
+was tapped, asks whether to stop. The engine asks between requests, so a
+stop takes effect after the request under way.
+
+`plugin` as in menu.lua. plugin.shared also holds `library`, the path of
+the library file (store.lua), and, in tests, `https` and `zip`.
+
+The access token is a secret: no text made here holds it.
+]]
+
+local PluginShare = require("pluginshare")
+local Trapper = require("ui/trapper")
+local ffiUtil = require("ffi/util")
+local logger = require("logger")
+local T = ffiUtil.template
+local _ = require("gettext")
+
+local Api = require("koboreadwise.api")
+local Dialogs = require("koboreadwise.dialogs")
+
+local SyncUI = {}
+
+-- Seconds one request to Readwise may take, and one picture.
+SyncUI.DEADLINE = 60
+SyncUI.PICTURE_DEADLINE = 30
+-- Seconds between two looks at Cancel while Readwise asks for a pause (a
+-- tap is only seen between two naps).
+SyncUI.WAIT_STEP = 2
+
+-- The Reader API for this plugin's settings, or nil and why. wait is the
+-- function the API calls to sit out a "too many requests" answer.
+function SyncUI.api(plugin, wait)
+    local shared = plugin.shared
+    local settings = shared.settings
+    return Api.new{
+        net = shared.net,
+        https = shared.https,
+        token = function() return settings:get("token") end,
+        base = settings:get("api_base"),
+        cafile = settings:get("cafile"),
+        deadline = SyncUI.DEADLINE,
+        wait = wait,
+    }
+end
+
+-- What to say after a call to Readwise failed (a failure of api.lua).
+function SyncUI.failure_text(r)
+    if r.kind == "token" then
+        return _("Readwise did not accept the access token. Copy it again from readwise.io/access_token.")
+    elseif r.kind == "status" then
+        return T(_("Readwise has trouble of its own right now (%1). Try again later."), r.error or r.kind)
+    elseif r.kind == "rate_limited" then
+        return _("Readwise asked to wait several times in a row. Try again in a few minutes.")
+    elseif r.kind == "bad_reply" then
+        return T(_("Readwise sent an answer the plugin does not understand: %1"), r.error or r.kind)
+    elseif r.kind == "save" then
+        return T(_("The plugin could not write its own file: %1"), r.error or r.kind)
+    end
+    return T(_("Readwise could not be reached: %1"), r.error or r.kind)
+end
+
+-- The library (store.lua), or nil and why it cannot be read.
+function SyncUI.store(plugin)
+    return require("koboreadwise.store").open{ path = plugin.shared.library }
+end
+
+--[[
+The library's record of the book open in this plugin's reader, and the
+store; nil when no book is open or it is not one of the library's. The
+path is compared as it is, then, for a file of the same name, the way
+Kodoc.is_open does (a path through a link names the same file).
+]]
+function SyncUI.open_record(plugin)
+    local doc = plugin.ui and plugin.ui.document
+    if not (doc and doc.file) then
+        return nil
+    end
+    local store = SyncUI.store(plugin)
+    if not store then
+        return nil
+    end
+    local record = store:by_file(doc.file)
+    if not record then
+        local name = doc.file:match("[^/]*$")
+        local Kodoc = require("koboreadwise.kodoc")
+        for __, other in store:each() do
+            if other.file and other.file:match("[^/]*$") == name and Kodoc.is_open(plugin.ui, other.file) then
+                record = other
+                break
+            end
+        end
+    end
+    if record then
+        return record, store
+    end
+    return nil
+end
+
+--[[
+What the sync engine works with (sync.lua's ctx), or nil and what to tell
+the owner. hooks: progress, cancelled, wait.
+]]
+function SyncUI.context(plugin, hooks)
+    hooks = hooks or {}
+    local shared = plugin.shared
+    local settings = shared.settings
+    local store, why = SyncUI.store(plugin)
+    if not store then
+        return nil, T(_("The plugin's library file could not be read, so nothing was changed: %1"), tostring(why))
+    end
+    local api, api_why = SyncUI.api(plugin, hooks.wait)
+    if not api then
+        return nil, tostring(api_why)
+    end
+    local Epub = require("koboreadwise.epub")
+    local Https = shared.https or require("koboreadwise.https")
+    return {
+        api = api,
+        store = store,
+        settings = settings,
+        kodoc = require("koboreadwise.kodoc"),
+        epub = Epub,
+        zip = shared.zip or Epub.koreader_zip(),
+        -- A picture, from whatever host the article names. The client
+        -- takes https only and checks the certificate.
+        fetch = function(url, max_bytes)
+            local r = Https.get{
+                net = shared.net,
+                url = url,
+                max_bytes = max_bytes or Epub.LIMITS.max_image_bytes,
+                deadline = SyncUI.PICTURE_DEADLINE,
+                allow = function() return true end,
+                cafile = settings:get("cafile"),
+            }
+            if r.ok then
+                return r.body
+            end
+            return nil, r.error or r.kind
+        end,
+        fs = {
+            mode = shared.fs.mode,
+            remove = shared.fs.remove,
+            rename = shared.fs.rename,
+            make_dir = shared.make_dir,
+        },
+        ui = plugin.ui,
+        progress = hooks.progress,
+        cancelled = hooks.cancelled,
+        log = function(text) logger.warn("koboreadwise: sync:", text) end,
+    }
+end
+
+-- The lines of the report that count what this sync did, in the order
+-- shown.
+local function counts(report)
+    local sent, taken = report.sent or {}, report.taken or {}
+    return {
+        { taken.documents, _("Documents downloaded") },
+        { report.removed, _("Documents that left the device") },
+        { sent.highlights, _("Highlights sent to Reader") },
+        { sent.notes, _("Notes sent to Reader") },
+        { sent.deleted, _("Highlights deleted in Reader") },
+        { sent.positions, _("Reading positions sent") },
+        { sent.edits, _("Documents whose tags or note were sent") },
+        { sent.moved, _("Documents archived or moved to Later") },
+        { taken.highlights, _("Highlights taken from Reader") },
+        { taken.notes, _("Notes taken from Reader") },
+        { taken.positions, _("Reading positions taken from Reader") },
+        { report.placed, _("Highlights placed in their books") },
+    }
+end
+
+-- The lines that say how things stand, whatever this sync did.
+local function standing(report)
+    return {
+        { report.pending, _("Highlights that wait for their book to be opened") },
+        { report.unplaced, _("Highlights not found in the text") },
+    }
+end
+
+-- The report of a sync as text, and whether it has a list of problems
+-- (then it is long).
+function SyncUI.report_text(report)
+    local lines = {}
+    local stopped = report.stopped
+    if report.ok then
+        lines[1] = _("Sync finished.")
+    elseif stopped and stopped.kind == "cancelled" then
+        lines[1] = _("Sync stopped. What was done so far is saved; Sync again does the rest.")
+    else
+        lines[1] = T(_("Sync stopped. %1\n\nWhat was done so far is saved; Sync again does the rest."),
+            SyncUI.failure_text(stopped or {}))
+    end
+    -- One block of "label: number" lines, after an empty line.
+    local function block(list)
+        local any = false
+        for __, c in ipairs(list) do
+            if (c[1] or 0) > 0 then
+                if not any then
+                    lines[#lines + 1] = ""
+                end
+                any = true
+                lines[#lines + 1] = c[2] .. ": " .. c[1]
+            end
+        end
+        return any
+    end
+    local problems = report.problems or {}
+    if not block(counts(report)) and report.ok and #problems == 0 then
+        lines[#lines + 1] = _("Nothing had changed on either side.")
+    end
+    block(standing(report))
+    if #problems > 0 then
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = T(_("To look at (%1):"), #problems)
+        for __, p in ipairs(problems) do
+            lines[#lines + 1] = "• " .. (p.title and (p.title .. ": ") or "") .. tostring(p.text)
+        end
+    end
+    return table.concat(lines, "\n"), #problems > 0
+end
+
+function SyncUI.show_report(report)
+    local text, long = SyncUI.report_text(report)
+    if long then
+        Dialogs.show_text(_("Readwise sync"), text)
+    else
+        Dialogs.tell(text)
+    end
+end
+
+-- The sync itself, inside Trapper (see the top).
+function SyncUI.sync(plugin)
+    local stopped = false
+    -- fast: only the text of the message on screen changes.
+    local function progress(text, fast)
+        if not stopped and not Trapper:info(text, fast) then
+            stopped = true
+        end
+    end
+    -- Sits out a pause Readwise asks for, looking at Cancel every few
+    -- seconds. False when the owner stopped the sync meanwhile.
+    local function wait(seconds)
+        local left = math.ceil(seconds)
+        local total = left
+        while left > 0 do
+            progress(T(_("Readwise asks for a pause. Going on in %1 s…"), left), left < total)
+            if stopped then
+                return false
+            end
+            local nap = math.min(SyncUI.WAIT_STEP, left)
+            ffiUtil.sleep(nap)
+            left = left - nap
+        end
+        return true
+    end
+    Trapper:setPausedText(_("Stop the sync?"), _("Stop"), _("Continue"))
+    progress(_("Syncing with Readwise…"))
+    local ctx, why = SyncUI.context(plugin, {
+        progress = progress,
+        cancelled = function() return stopped end,
+        wait = wait,
+    })
+    local ok, report
+    if ctx then
+        -- The device must not go to sleep in the middle.
+        local paused = PluginShare.pause_auto_suspend
+        PluginShare.pause_auto_suspend = true
+        ok, report = xpcall(function() return require("koboreadwise.sync").run(ctx) end, debug.traceback)
+        PluginShare.pause_auto_suspend = paused
+    end
+    Trapper:reset()
+    if not ctx then
+        Dialogs.tell(why)
+        return
+    end
+    if not ok then
+        logger.err("koboreadwise: the sync failed:", report)
+        Dialogs.tell(T(_("The sync stopped on a fault in the plugin. What was done so far is saved.\n\n%1"),
+            tostring(report):match("^[^\n]*")))
+        return
+    end
+    -- Files came and went: the file browser shows them.
+    local chooser = plugin.ui and plugin.ui.file_chooser
+    if chooser and chooser.refreshPath then
+        chooser:refreshPath()
+    end
+    SyncUI.show_report(report)
+end
+
+-- Readwise > Sync: needs a token and Wi-Fi, then runs.
+function SyncUI.run(plugin)
+    local shared = plugin.shared
+    if not shared.settings:has_token() then
+        Dialogs.tell(_("There is no access token yet. Readwise > Settings > Access token says how to set it."))
+        return
+    end
+    shared.wifi(_("Waiting for Wi-Fi to sync with Readwise…"), function()
+        Trapper:wrap(function() SyncUI.sync(plugin) end)
+    end, {
+        no_wifi = _("Wi-Fi did not connect, so nothing was synced. Check Wi-Fi and try again."),
+        busy = _("Wi-Fi is still connecting from an earlier request. Try again in a moment."),
+    })
+end
+
+-- A book was opened (plugin.ui is the reader): when it is one of the
+-- library's, jump to a position taken from Reader and place the
+-- highlights that waited for it. No network.
+function SyncUI.opened(plugin)
+    local record, store = SyncUI.open_record(plugin)
+    if not record then
+        return
+    end
+    -- Only what these two need: opening a book must not depend on the
+    -- network settings or the zip writer.
+    local ctx = { store = store, kodoc = require("koboreadwise.kodoc"), ui = plugin.ui }
+    local Sync = require("koboreadwise.sync")
+    if Sync.apply_position(ctx, record.id) then
+        Dialogs.notice(_("Moved to your place in Reader."))
+    end
+    Sync.place_pending(ctx, record.id)
+end
+
+return SyncUI

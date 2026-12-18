@@ -39,9 +39,10 @@ local function share()
     local DataStorage = require("datastorage")
     local Device = require("device")
     local util = require("util")
-    local home = Device.home_dir or DataStorage:getDataDir()
+    local home = (Device.home_dir or DataStorage:getDataDir()):gsub("/+$", "")
     shared = {
-        home = home:gsub("/+$", ""),
+        home = home,
+        library = DataStorage:getDataDir() .. "/koboreadwise/library.json",
         settings = require("koboreadwise.settings").open(home),
         fs = require("koboreadwise.store").real_fs(),
         net = network(),
@@ -57,9 +58,56 @@ local Readwise = WidgetContainer:extend{
 }
 
 function Readwise:init()
+    -- In a pcall: the menu, with Update in it, must be registered whatever
+    -- happens here.
+    pcall(self.onDispatcherRegisterActions, self)
     if self.ui and self.ui.menu then
         self.ui.menu:registerToMainMenu(self)
     end
+end
+
+-- Sync as an action for gestures and shortcuts.
+function Readwise:onDispatcherRegisterActions()
+    require("dispatcher"):registerAction("koboreadwise_sync", {
+        category = "none",
+        event = "ReadwiseSync",
+        title = _("Readwise: sync"),
+        general = true,
+    })
+end
+
+-- Runs something of the plugin that is not Update. A fault in it is
+-- logged and, when `say` is set, shown; it never reaches KOReader.
+function Readwise:guarded(say, action)
+    local ok, err = xpcall(function()
+        self.shared = share()
+        action()
+    end, debug.traceback)
+    if not ok then
+        logger.err("koboreadwise:", err)
+        if say then
+            UIManager:show(InfoMessage:new{
+                text = T(_("The Readwise plugin hit a fault. Readwise > Update may bring a version that fixes it.\n\n%1"),
+                    tostring(err):match("^[^\n]*")),
+            })
+        end
+    end
+end
+
+function Readwise:onReadwiseSync()
+    self:guarded(true, function() require("koboreadwise.menu").sync(self) end)
+    return true
+end
+
+-- A book was opened: a moment later, so the page shows first, a position
+-- from Reader is jumped to and waiting highlights are placed.
+function Readwise:onReaderReady()
+    UIManager:scheduleIn(0.5, function()
+        -- Only while that book is still the one open.
+        if self.ui and self.ui.document then
+            self:guarded(false, function() require("koboreadwise.sync_ui").opened(self) end)
+        end
+    end)
 end
 
 function Readwise:addToMainMenu(menu_items)

@@ -23,7 +23,9 @@ end
 
 -- The tab of a KOReader main menu that holds the Readwise entry.
 local function find_entry(menu)
-    menu:setUpdateItemTable()
+    if not menu.tab_item_table then
+        menu:setUpdateItemTable()
+    end
     for tab_index, tab in ipairs(menu.tab_item_table) do
         for _, item in ipairs(tab) do
             if item.text == "Readwise" then
@@ -42,7 +44,7 @@ local tab_index, entry, tab = find_entry(fm.menu)
 B.check(entry, "the file browser's menu has a Readwise entry")
 B.fact("fm_tab_icon", tab.icon)
 B.eq(tab.icon, "appbar.tools", "it sits in the Tools tab")
-B.eq(texts(entry.sub_item_table_func()), "Library | Settings | Update", "the menu's entries")
+B.eq(texts(entry.sub_item_table_func()), "Library | Sync | Highlights not placed: none | Settings | Update", "the menu's entries")
 B.eq(#UIManager._window_stack, 1, "nothing is said without a token file")
 
 -- The menu on screen.
@@ -84,7 +86,7 @@ B.dismiss_popups()
 assert(p.shared.settings:set("cafile", nil))
 Menu.check_token(p)
 B.fact("untrusted_certificate_text", top_text())
-B.check(top_text():find("Readwise could not be asked", 1, true), "an untrusted certificate is refused: " .. top_text())
+B.check(top_text():find("Readwise could not be reached", 1, true), "an untrusted certificate is refused: " .. top_text())
 B.dismiss_popups()
 assert(p.shared.settings:set("cafile", B.cafile))
 assert(p.shared.settings:set("token", B.token))
@@ -116,7 +118,7 @@ B.check(p2 and p2 ~= p, "the reader has its own instance")
 local _, reader_entry, reader_tab = find_entry(ui.menu)
 B.check(reader_entry, "the reader's menu has a Readwise entry")
 B.eq(reader_tab.icon, "appbar.tools", "in the Tools tab")
-B.eq(texts(reader_entry.sub_item_table_func()), "Library | Settings | Update")
+B.eq(texts(reader_entry.sub_item_table_func()), "Library | Sync | Highlights not placed: none | Settings | Update")
 B.check(p2.shared == p.shared, "both instances share one settings object")
 B.eq(p2.shared.settings:get("token"), B.token)
 
@@ -130,10 +132,25 @@ broken[1].callback()
 B.check(top_text():find("boom", 1, true), "the failure is shown: " .. top_text():sub(1, 200))
 B.dismiss_popups()
 
--- Library from the open book closes it and shows the folder.
+-- Library from the open book, tapped in the real menu: the menu closes,
+-- the book closes and the folder shows.
 local ReaderUI = require("apps/reader/readerui")
 local FileManager = require("apps/filemanager/filemanager")
-Menu.items(p2)[1].callback()
+local reader_tab_index, entry_again = find_entry(ui.menu)
+ui.menu:onShowMenu(reader_tab_index)
+B.sleep(0.3)
+local reader_menu = ui.menu.menu_container[1]
+reader_menu:onMenuSelect(entry_again)
+B.sleep(0.2)
+B.screenshot("readwise-menu-in-book")
+local library_item
+for _, item in ipairs(reader_menu.item_table) do
+    if item.text == "Library" then
+        library_item = item
+    end
+end
+B.check(library_item, "the open submenu has Library")
+reader_menu:onMenuSelect(library_item)
 B.wait(function() return ReaderUI.instance == nil and FileManager.instance end, 20, "the file browser")
 B.sleep(0.3)
 B.eq(FileManager.instance.file_chooser.path, folder, "the file browser shows the Readwise folder")

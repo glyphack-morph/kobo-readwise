@@ -45,8 +45,10 @@ end)
 
 T.case("decide: nothing moved", function()
     T.eq(Position.decide{ base = 0.5, here = 0.5, there = 0.5, pages = 100 }, "none")
-    T.eq(Position.decide{ base = 0.5, here = 0.505, there = 0.495, pages = 100 }, "none",
-        "less than a page either way")
+    T.eq(Position.decide{ base = 0.5, here = 0.505, there = 0.5049, pages = 100 }, "none",
+        "both still on the agreed page")
+    T.eq(Position.decide{ base = 0.5, here = 0.5, there = 0.499999, pages = 100 }, "none",
+        "the agreed value as Reader rounded it")
     local d, agreed = Position.decide{ base = nil, here = 0, there = nil, pages = 100 }
     T.eq(d, "none")
     T.eq(agreed, nil)
@@ -107,6 +109,37 @@ end)
 
 T.case("decide: finished on the device", function()
     T.eq(Position.decide{ base = 0.98, here = 1, there = 0.98, pages = 50 }, "send")
+end)
+
+T.case("decide: pages count, not distance (a short book)", function()
+    -- Two pages; Reader's 0.25 is in page 1. Turning to page 2 (0.5) is a
+    -- move although it is less than a page's width from 0.25.
+    local d, v = Position.decide{ base = 0.25, here = 0.5, there = 0.25, pages = 2 }
+    T.eq(d, "send")
+    T.eq(v, 0.5)
+    T.eq(Position.decide{ base = 0.25, here = 0, there = 0.25, pages = 2 }, "none", "page 1 is where 0.25 is")
+    T.eq(Position.decide{ base = 0.25, here = 0, there = 0.3, pages = 2 }, "none", "Reader moved inside page 1")
+    T.eq(Position.decide{ base = 0.25, here = 0, there = 0.6, pages = 2 }, "take")
+    -- One page: only finishing is a move.
+    T.eq(Position.decide{ base = 0, here = 0, there = 0.7, pages = 1 }, "none")
+    T.eq(Position.decide{ base = 0, here = 1, there = 0, pages = 1 }, "send")
+end)
+
+T.case("decide: finished in Reader opens the last page and does not bounce", function()
+    local pages = 50
+    local d, agreed = Position.decide{ base = 0.5, here = 0.5, there = 1, pages = pages }
+    T.eq(d, "take")
+    T.eq(agreed, 1)
+    -- The device now shows the last page, which is not "finished".
+    local here = Position.fraction(Position.page(agreed, pages), pages)
+    T.truthy(here < 1)
+    T.eq(Position.decide{ base = agreed, here = here, there = 1, pages = pages }, "none")
+    -- Already on the last page when Reader says finished: taken as agreed.
+    T.eq(Position.decide{ base = 0.98, here = 0.98, there = 1, pages = pages }, "take")
+    -- Finished here later: Reader has 1 already.
+    T.eq(Position.decide{ base = 1, here = 1, there = 1, pages = pages }, "none")
+    -- Finished here, the last page there, both since the agreed place.
+    T.eq(Position.decide{ base = 0.5, here = 1, there = 0.98, pages = pages }, "send")
 end)
 
 T.case("decide: unknown page count uses a small step", function()

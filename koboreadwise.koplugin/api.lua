@@ -8,9 +8,11 @@ pass a fake that records the requests and plays scripted answers.
 Results are { ok = true, ... } or { ok = false, kind, error, status }.
 The kinds this module adds to the transport kinds of the client:
   token         no token set, or Reader answered 401 or 403
-  rejected      Reader answered 400 (error says what Reader said, shortened)
+  rejected      Reader refused this request: 400, or any other 4xx that is
+                not listed here (error says what Reader said, shortened).
+                It concerns the one thing asked, not the connection.
   gone          Reader answered 404: the document or highlight is not there
-  status        any other answer that is not 2xx
+  status        any other answer that is not 2xx (Reader's own trouble, 5xx)
   rate_limited  still 429 after MAX_RETRIES waits
   cancelled     the wait() function said stop while waiting out a 429
   bad_reply     a 2xx answer that is not the JSON expected
@@ -282,8 +284,13 @@ function Api:request(method, path, body)
             end
             retries = retries + 1
         else
-            local kind = (status == 400 and "rejected") or (status == 404 and "gone") or "status"
-            return failure(kind, { status = status, error = self:clean(r.body, token) })
+            local kind = (status == 404 and "gone") or (status >= 400 and status < 500 and "rejected") or "status"
+            local said = self:clean(r.body, token)
+            if kind == "status" then
+                -- Reader's own trouble: the number says more than the body.
+                said = "HTTP " .. tostring(status) .. (said ~= "" and (" " .. said) or "")
+            end
+            return failure(kind, { status = status, error = said })
         end
     end
 end

@@ -1,88 +1,21 @@
 --[[
-Tools > Readwise (menu.lua and dialogs.lua) over small stand-ins of
-KOReader's widgets, with the real settings, API client and HTTPS client
-against the scripted server of tests/fake_https.lua. The stand-ins are in
-package.loaded only while the two modules load.
+Tools > Readwise (menu.lua and dialogs.lua) over the stand-ins of
+tests/fake_koreader.lua, with the real settings, library, API client and
+HTTPS client against the scripted server of tests/fake_https.lua.
 ]]
 
 local T = require("helper")
 local FakeHttps = require("fake_https")
+local KO = require("fake_koreader")
 local Settings = require("koboreadwise.settings")
+
+local Menu, SyncUI = KO.load("menu", "sync_ui")
+local UIManager = KO.UIManager
+local ui = KO
 
 local TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefghijklmn"
 local HOME = "/mnt/onboard"
 local FOLDER = HOME .. "/Readwise"
-
--- ui.shown lists the widgets shown and not closed, in order.
-local ui = { shown = {}, repaints = 0 }
-
-local function widget(kind)
-    local class = {}
-    function class:new(t)
-        t.kind = kind
-        if kind == "InputDialog" then
-            t.typed = t.input
-            function t:getInputText() return self.typed end
-            function t:onShowKeyboard() self.keyboard = true end
-        end
-        return t
-    end
-    return class
-end
-
-local UIManager = {}
-function UIManager:show(w) ui.shown[#ui.shown + 1] = w end
-function UIManager:close(w)
-    for i, s in ipairs(ui.shown) do
-        if s == w then
-            table.remove(ui.shown, i)
-            return
-        end
-    end
-end
-function UIManager:forceRePaint() ui.repaints = ui.repaints + 1 end
-
-local stubs = {
-    ["ui/widget/infomessage"] = widget("InfoMessage"),
-    ["ui/widget/inputdialog"] = widget("InputDialog"),
-    ["ui/uimanager"] = UIManager,
-    ["ffi/util"] = { template = function(s, ...)
-        local params = { ... }
-        return (s:gsub("%%([1-9][0-9]?)", function(i) return tostring(params[tonumber(i)]) end))
-    end },
-    ["gettext"] = function(s) return s end,
-}
-
-local Menu
-do
-    local mine = { "koboreadwise.menu", "koboreadwise.dialogs" }
-    local saved = {}
-    for name, stub in pairs(stubs) do
-        saved[name] = package.loaded[name]
-        package.loaded[name] = stub
-    end
-    for _, name in ipairs(mine) do
-        package.loaded[name] = nil
-    end
-    local ok, mod = pcall(require, "koboreadwise.menu")
-    for _, name in ipairs(mine) do
-        package.loaded[name] = nil
-    end
-    for name in pairs(stubs) do
-        package.loaded[name] = saved[name]
-    end
-    assert(ok, mod)
-    Menu = mod
-end
-
-local function fake_store(data)
-    local s = { data = data or {} }
-    function s:readSetting(k) return self.data[k] end
-    function s:saveSetting(k, v) self.data[k] = v return self end
-    function s:delSetting(k) self.data[k] = nil return self end
-    function s:flush() end
-    return s
-end
 
 local function fake_fs(files)
     local fs = { files = files or {}, cannot_remove = false }
@@ -96,13 +29,14 @@ local function fake_fs(files)
     return fs
 end
 
--- A plugin instance in the file browser. opts: files (the device's
--- files), token (already stored), auth (Readwise's answer to the token
--- check), wifi (false: Wi-Fi does not come on).
+-- A plugin instance in the file browser, with an empty library in a
+-- folder of its own. opts: files (the device's files), token (already
+-- stored), auth (Readwise's answer to the token check), wifi (false:
+-- Wi-Fi does not come on), no_folder.
 local function plugin(opts)
     opts = opts or {}
-    ui.shown, ui.repaints = {}, 0
-    local settings = Settings.new(fake_store(), HOME)
+    KO.reset()
+    local settings = Settings.new(KO.settings_store(), HOME)
     assert(settings:set("cafile", "/test/ca.pem"))
     if opts.token then
         assert(settings:set("token", opts.token))
@@ -115,6 +49,7 @@ local function plugin(opts)
     p.shared = {
         settings = settings,
         home = HOME,
+        library = KO.temp_dir() .. "/library.json",
         fs = fake_fs(opts.files),
         net = web.net,
         make_dir = function(path)
@@ -127,7 +62,7 @@ local function plugin(opts)
         wifi = function(text, fn, failed)
             p.wifi_text = text
             if opts.wifi == false then
-                UIManager:show(stubs["ui/widget/infomessage"]:new{ text = failed.no_wifi })
+                UIManager:show(KO.InfoMessage:new{ text = failed.no_wifi })
             else
                 fn()
             end
@@ -136,16 +71,23 @@ local function plugin(opts)
     return p
 end
 
-local function top() return ui.shown[#ui.shown] end
-
--- Every text on the screen, to look for the token in.
-local function all_text()
-    local parts = {}
-    for _, w in ipairs(ui.shown) do
-        parts[#parts + 1] = tostring(w.text) .. tostring(w.title) .. tostring(w.description) .. tostring(w.input_hint)
-    end
-    return table.concat(parts, "\n")
+-- The same with a book of the library open in the reader.
+local BOOK = FOLDER .. "/Small tools.epub"
+local function reading(record)
+    local p = plugin()
+    local store = assert(SyncUI.store(p))
+    record = record or {}
+    record.id = record.id or "doc1"
+    record.file = record.file or BOOK
+    record.title = record.title or "Small tools"
+    assert(store:put(record))
+    assert(store:put{ id = "doc2", file = FOLDER .. "/Other.epub", title = "Other", tags = { "work", "later-maybe" } })
+    assert(store:save())
+    p.ui = { document = { file = BOOK } }
+    return p, store
 end
+
+local top, all_text = KO.top, KO.all_text
 
 local function texts(items)
     local list = {}
@@ -155,10 +97,11 @@ local function texts(items)
     return list
 end
 
-T.case("the menu: Library, then Settings; no message without a token file", function()
+T.case("the menu in the file browser: Library, Sync, Highlights not placed, Settings; no message without a token file", function()
     local p = plugin()
     local items = Menu.items(p)
-    T.same(texts(items), { "Library", "Settings" })
+    T.same(texts(items), { "Library", "Sync", "Highlights not placed: none", "Settings" })
+    T.falsy(items[3].enabled_func(), "nothing to show")
     T.eq(#ui.shown, 0)
     T.falsy(p.shared.settings:has_token())
 end)
@@ -216,6 +159,24 @@ T.case("Settings: the token row says set or not set, never the token; Check need
     assert(p.shared.settings:set("token", TOKEN))
     T.eq(rows[1].text_func(), "Access token: set")
     T.truthy(rows[2].enabled_func())
+    T.eq(rows[3].text, "Types to download")
+end)
+
+T.case("Settings > Types: one check mark per type, videos off at first, a tap switches a type", function()
+    local p = plugin()
+    local types = Menu.types_menu(p)
+    T.same(texts(types), { "Articles", "Emails", "Feed items", "PDFs", "EPUBs", "Tweets", "Videos" })
+    local on = {}
+    for i, item in ipairs(types) do on[i] = item.checked_func() end
+    T.same(on, { true, true, true, true, true, true, false })
+    types[7].callback()
+    T.truthy(types[7].checked_func(), "videos on")
+    T.falsy(p.shared.settings:skips("video"))
+    types[1].callback()
+    T.falsy(types[1].checked_func(), "articles off")
+    T.same(p.shared.settings:get("skip"), { article = true })
+    types[1].callback()
+    T.same(p.shared.settings:get("skip"), {})
 end)
 
 T.case("typing the token: a refused text keeps the dialog, a good one is stored and the menu row redrawn", function()
@@ -275,7 +236,7 @@ T.case("Check the access token: a refused token, a failing server and no Wi-Fi e
 
     p = plugin{ token = TOKEN, auth = { status = 500, body = "oops " .. TOKEN } }
     Menu.check_token(p)
-    T.truthy(top().text:find("Readwise could not be asked: oops [token]", 1, true))
+    T.eq(top().text, "Readwise has trouble of its own right now (HTTP 500 oops [token]). Try again later.")
     T.falsy(all_text():find(TOKEN, 1, true))
 
     p = plugin{ token = TOKEN, wifi = false }
@@ -284,11 +245,15 @@ T.case("Check the access token: a refused token, a failing server and no Wi-Fi e
     T.truthy(top().text:find("Wi-Fi did not connect", 1, true))
 end)
 
-T.case("Library in the file browser: the folder is made and shown", function()
+T.case("Library in the file browser: the menu closes, then the folder is made and shown", function()
     local p = plugin()
-    Menu.items(p)[1].callback()
+    local order = {}
+    p.ui.file_chooser.changeToPath = function(_, path) order[#order + 1] = "show " .. path end
+    local item = Menu.items(p)[1]
+    T.truthy(item.keep_menu_open, "the entry closes the menu itself, first")
+    item.callback({ closeMenu = function() order[#order + 1] = "close menu" end })
     T.same(p.made, { FOLDER })
-    T.same(p.changed, { FOLDER })
+    T.same(order, { "close menu", "show " .. FOLDER })
     T.eq(#ui.shown, 0)
 end)
 
@@ -313,4 +278,144 @@ T.case("Library when the folder cannot be made: said, and nothing else happens",
     Menu.open_library(p)
     T.same(p.changed, {})
     T.truthy(top().text:find("could not be made: read-only file system", 1, true))
+end)
+
+T.case("with a book of the library open the menu has its Tags, Note, Archive and Move to Later", function()
+    local p = reading{ tags = { "physics", "essay" } }
+    T.same(texts(Menu.items(p)), { "Library", "Sync", "Tags: physics, essay", "Note", "Archive at the next sync",
+        "Move to Later at the next sync", "Highlights not placed: none", "Settings" })
+    -- Another book, not from the library: no such entries.
+    p.ui = { document = { file = "/mnt/onboard/Books/novel.epub" } }
+    T.same(texts(Menu.items(p)), { "Library", "Sync", "Highlights not placed: none", "Settings" })
+end)
+
+T.case("Tags: known tags with check marks; a tap is kept as an edit, and taken back when it undoes itself", function()
+    local p, store = reading{ tags = { "physics" } }
+    local tags = Menu.tags_menu(p)
+    T.same(texts(tags), { "later-maybe", "physics", "work", "New tag" })
+    T.falsy(tags[1].checked_func())
+    T.truthy(tags[2].checked_func())
+    tags[3].callback()
+    T.same(store:get("doc1").edits, { tags = { "physics", "work" } })
+    T.same(store:get("doc1").tags, { "physics" }, "what Reader has stays as it was")
+    T.truthy(tags[3].checked_func())
+    T.eq(Menu.document_items(p)[1].text_func(), "Tags: physics, work")
+    tags[2].callback()
+    T.same(store:get("doc1").edits, { tags = { "work" } })
+    -- Back to what Reader has: no edit left.
+    tags[3].callback()
+    tags[2].callback()
+    T.eq(store:get("doc1").edits, nil)
+    -- It is on disk: a fresh read of the library file has it.
+    tags[1].callback()
+    local codec = require("koboreadwise.jsoncodec")
+    local f = assert(io.open(p.shared.library, "rb"))
+    local saved = codec.decode(f:read("*a"))
+    f:close()
+    T.same(saved.records.doc1.edits.tags, { "later-maybe", "physics" })
+end)
+
+T.case("Tags > New tag: added to the document and to the list; commas and blanks are refused", function()
+    local p, store = reading{ tags = {} }
+    local tags = Menu.tags_menu(p)
+    local redrawn = 0
+    tags[#tags].callback({ updateItems = function() redrawn = redrawn + 1 end })
+    local dialog = top()
+    T.eq(dialog.title, "New tag")
+    local save = dialog.buttons[1][2].callback
+    dialog.typed = "a, b"
+    save()
+    T.truthy(top().text:find("without commas", 1, true))
+    UIManager:close(top())
+    dialog.typed = "   "
+    save()
+    UIManager:close(top())
+    T.eq(store:get("doc1").edits, nil)
+    dialog.typed = "  to cite "
+    save()
+    T.eq(#ui.shown, 0)
+    T.same(store:get("doc1").edits, { tags = { "to cite" } })
+    T.same(texts(tags), { "later-maybe", "work", "to cite", "New tag" })
+    T.truthy(tags[3].checked_func())
+    T.eq(redrawn, 1)
+end)
+
+T.case("Note: opens with the note as last edited, keeps a change as an edit, several lines", function()
+    local p, store = reading{ note = "From Reader." }
+    Menu.document_items(p)[2].callback()
+    local dialog = top()
+    T.eq(dialog.title, "Note on this document")
+    T.eq(dialog.input, "From Reader.")
+    T.truthy(dialog.allow_newline)
+    dialog.typed = "From Reader.\nAnd from the Kobo."
+    dialog.buttons[1][2].callback()
+    T.eq(#ui.shown, 0)
+    T.same(store:get("doc1").edits, { note = "From Reader.\nAnd from the Kobo." })
+    T.eq(store:get("doc1").note, "From Reader.")
+    -- Again: the edit shows; putting Reader's text back takes the edit away.
+    Menu.edit_note(p)
+    T.eq(top().input, "From Reader.\nAnd from the Kobo.")
+    top().typed = "From Reader."
+    top().buttons[1][2].callback()
+    T.eq(store:get("doc1").edits, nil)
+    -- Clearing a note is an edit too.
+    Menu.edit_note(p)
+    top().typed = ""
+    top().buttons[1][2].callback()
+    T.same(store:get("doc1").edits, { note = "" })
+end)
+
+T.case("Archive and Move to Later: one at a time, a second tap takes it back", function()
+    local p, store = reading()
+    local items = Menu.document_items(p)
+    local archive, later = items[3], items[4]
+    T.falsy(archive.checked_func())
+    archive.callback()
+    T.same(store:get("doc1").edits, { location = "archive" })
+    T.truthy(archive.checked_func())
+    T.falsy(later.checked_func())
+    later.callback()
+    T.same(store:get("doc1").edits, { location = "later" })
+    T.falsy(archive.checked_func())
+    later.callback()
+    T.eq(store:get("doc1").edits, nil)
+end)
+
+T.case("Highlights not placed: counted in the menu, listed by document with the reason", function()
+    local p, store = reading{
+        highlights = {
+            h1 = { text = "A passage Reader has.", state = "unplaced", reason = "not_found" },
+            h2 = { text = "Placed fine.", state = "placed" },
+            h3 = { text = "Waiting.", state = "pending" },
+        },
+        rejected = { ["2026-12-18 10:00:00|a|b"] = { text = "Words made here.", reason = "Could not find it" } },
+    }
+    local text, count = Menu.stray_highlights(store)
+    T.eq(count, 2)
+    T.truthy(text:find("Small tools\n", 1, true))
+    T.truthy(text:find("From Reader, not found in the text:\nA passage Reader has.", 1, true))
+    T.truthy(text:find("Made here, Reader did not take it (Could not find it):\nWords made here.", 1, true))
+    T.falsy(text:find("Placed fine", 1, true))
+    T.falsy(text:find("Waiting", 1, true))
+    T.falsy(text:find("Other", 1, true), "a document without any is not named")
+    local items = Menu.items(p)
+    local entry = items[#items - 1]
+    T.eq(entry.text_func(), "Highlights not placed: 2")
+    T.truthy(entry.enabled_func())
+    entry.callback()
+    T.eq(top().kind, "TextViewer")
+    T.eq(top().text, text)
+end)
+
+T.case("Sync from the menu: the menu closes, a token file is taken first, then the sync screen starts", function()
+    local p = plugin{ files = { [HOME .. "/readwise-token.txt"] = TOKEN } }
+    local order = {}
+    local run = SyncUI.run
+    SyncUI.run = function(pl)
+        order[#order + 1] = "run with token " .. tostring(pl.shared.settings:has_token())
+    end
+    Menu.items(plugin())[2].callback({ closeMenu = function() order[#order + 1] = "close menu" end })
+    Menu.sync(p)
+    SyncUI.run = run
+    T.same(order, { "close menu", "run with token false", "run with token true" })
 end)

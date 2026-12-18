@@ -1,0 +1,885 @@
+local T = require("helper")
+local Sync = require("koboreadwise.sync")
+local Store = require("koboreadwise.store")
+local Api = require("koboreadwise.api")
+local FakeReader = require("fake_reader")
+local FakeDevice = require("fake_device")
+
+local FOLDER = "/books"
+
+-- A file system in memory for the store.
+local function store_fs()
+    local fs = { files = {}, dirs = {} }
+    function fs.mode(p) return fs.files[p] and "file" or fs.dirs[p] and "directory" or nil end
+    function fs.read(p) return fs.files[p] end
+    function fs.write_open(p)
+        local parts, f = {}, {}
+        function f.write(_, s) parts[#parts + 1] = s return f end
+        function f.flush() return f end
+        function f.close() fs.files[p] = table.concat(parts) return true end
+        return f
+    end
+    function fs.rename(a, b) fs.files[b], fs.files[a] = fs.files[a], nil return true end
+    function fs.remove(p) fs.files[p] = nil return true end
+    function fs.mkdir(p) fs.dirs[p] = true return true end
+    return fs
+end
+
+local n = 0
+local function setup()
+    n = n + 1
+    local e = { reader = FakeReader.new(), dev = FakeDevice.new(), progress = {} }
+    e.store = assert(Store.open({ path = "/data/sync" .. n .. "/library.json", fs = store_fs() }))
+    e.settings = {
+        get = function(_, key) assert(key == "folder") return FOLDER end,
+        skips = function(_, category) return category == "video" end,
+    }
+    e.ctx = {
+        api = e.reader, store = e.store, settings = e.settings,
+        kodoc = e.dev.kodoc, epub = e.dev.epub, zip = function() end, fs = e.dev.fs, ui = e.dev.ui,
+        fetch = function() return nil, "no pictures here" end,
+        progress = function(text) e.progress[#e.progress + 1] = text end,
+        cancelled = function() return e.cancel ~= nil and e.cancel() end,
+    }
+    function e.sync() return Sync.run(e.ctx) end
+    function e.file(title) return FOLDER .. "/" .. title .. ".epub" end
+    return e
+end
+
+-- The problems as the report shows them: the document's title, then the text.
+local function texts(report)
+    local out = {}
+    for _, p in ipairs(report.problems) do out[#out + 1] = (p.title and (p.title .. ": ") or "") .. p.text end
+    return table.concat(out, "\n")
+end
+
+local function no_problems(report)
+    T.eq(texts(report), "", "problems")
+    T.truthy(report.ok, "the sync stopped: " .. tostring(report.stopped and report.stopped.error))
+end
+
+local function count(t)
+    local c = 0
+    for _ in pairs(t or {}) do c = c + 1 end
+    return c
+end
+
+-- A synced library with document d1 ("One") on the device, opened once.
+local function synced_one(html)
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One", html = html or "<p>The quick brown fox jumps over the lazy dog.</p>" }
+    no_problems(e.sync())
+    e.dev:open(e.file("One"))
+    e.dev:close()
+    return e, e.file("One")
+end
+
+T.case("first sync: downloads the inbox, imports Reader's highlights as pending, skips video", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "First: a/b", author = "Ann", tags = { "Work", "art" }, notes = "doc note",
+        html = "<p>Alpha beta gamma.</p><p>Delta epsilon.</p>" }
+    e.reader:add_doc{ id = "d2", title = "Second" }
+    e.reader:add_doc{ id = "v1", title = "A video", category = "video" }
+    e.reader:add_doc{ id = "l1", title = "Later", location = "later" }
+    local h1 = e.reader:add_highlight("d1", "beta gamma", "nice", 6)
+    local other = e.reader:add_highlight("l1", "elsewhere")
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.taken.documents, 2)
+    T.eq(r.taken.highlights, 1)
+    T.eq(r.pending, 1)
+    local rec = e.store:get("d1")
+    T.eq(rec.file, FOLDER .. "/First a b.epub")
+    T.eq(rec.author, "Ann")
+    T.same(rec.tags, { "Work", "art" })
+    T.eq(rec.note, "doc note")
+    T.eq(rec.text_length, #e.dev.books[rec.file].text)
+    T.eq(rec.progress, 0)
+    T.eq(rec.remote_progress, nil)
+    T.same(rec.highlights[h1], { text = "beta gamma", note = "nice", offset = 6, state = "pending" })
+    T.eq(rec.highlights_fetched, true)
+    T.eq(e.store:get("v1"), nil, "a skipped category gets no record")
+    T.eq(e.store:get("l1"), nil, "not in the inbox")
+    T.eq(e.dev.dirs[FOLDER], true, "the folder was made")
+    T.eq(e.store:cursor("highlights_after"), e.reader.docs[other].updated_at, "the newest updated_at seen")
+    -- The fetch started at the oldest new document.
+    local lists = e.reader:calls_of("list")
+    T.eq(lists[1].location, "new")
+    T.eq(lists[2].category, "highlight")
+    T.eq(lists[2].updatedAfter, e.reader.docs.d1.created_at)
+    T.eq(lists[3].id, "d1")
+    T.eq(lists[3].withHtmlContent, true)
+    T.truthy(table.concat(e.progress, "\n"):find("Downloading 1 of 2: First: a/b", 1, true))
+    -- A second sync changes nothing and asks only from the cursor.
+    local r2 = e.sync()
+    no_problems(r2)
+    T.eq(r2.taken.documents, 0)
+    T.eq(#e.dev.built, 2, "nothing is built again")
+    lists = e.reader:calls_of("list")
+    T.eq(lists[#lists].updatedAfter, e.store:cursor("highlights_after"))
+end)
+
+T.case("place_pending places in the open book, not found becomes unplaced, closed books are left", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One", html = "<p>Alpha beta gamma. Delta.</p>" }
+    local h1 = e.reader:add_highlight("d1", "beta gamma", "nice", 6)
+    local h2 = e.reader:add_highlight("d1", "not in this book")
+    e.sync()
+    local file = e.file("One")
+    T.same(Sync.place_pending(e.ctx, "d1"), { placed = 0, unplaced = 0 }, "the book is not open")
+    T.eq(e.store:get("d1").highlights[h1].state, "pending")
+    e.dev:open(file)
+    T.same(Sync.place_pending(e.ctx, "d1"), { placed = 1, unplaced = 1 })
+    local rec = e.store:get("d1")
+    T.eq(rec.highlights[h1].state, "placed")
+    T.eq(rec.highlights[h2].state, "unplaced")
+    T.eq(rec.highlights[h2].reason, "not_found")
+    local item = e.dev:by_rw_id(file)[h1]
+    T.eq(item.text, "beta gamma")
+    T.eq(item.note, "nice")
+    T.eq(e.dev.saves, 1)
+    -- The next sync is quiet: the placed one is linked, nothing is sent.
+    e.dev:close()
+    local r = e.sync()
+    T.eq(r.sent.highlights + r.sent.notes + r.sent.deleted, 0)
+    T.eq(r.unplaced, 1)
+    T.eq(r.pending, 0)
+end)
+
+T.case("the open book: pending highlights are placed during the sync", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One", html = "<p>Alpha beta gamma.</p>" }
+    e.sync()
+    local file = e.file("One")
+    e.dev:open(file)
+    local h1 = e.reader:add_highlight("d1", "Alpha beta")
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.taken.highlights, 1)
+    T.eq(r.placed, 1)
+    T.eq(e.store:get("d1").highlights[h1].state, "placed")
+    T.truthy(e.dev:by_rw_id(file)[h1])
+    T.truthy(e.dev.saves >= 1, "the open book was saved")
+end)
+
+T.case("a highlight made on the device is created in Reader and linked", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox", "my note")
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.sent.highlights, 1)
+    local creates = e.reader:calls_of("create_highlight")
+    T.eq(#creates, 1)
+    T.eq(creates[1].parent_id, "d1")
+    T.eq(creates[1].content, "quick brown fox")
+    T.eq(creates[1].notes, "my note")
+    local rid = item.rw_id
+    T.truthy(rid, "linked on the device")
+    T.eq(e.reader.docs[rid].notes, "my note")
+    T.same(e.store:get("d1").highlights[rid], { text = "quick brown fox", note = "my note", state = "placed" })
+    T.eq(e.dev.books[file].linked, true)
+    local r2 = e.sync()
+    T.eq(r2.sent.highlights, 0)
+    T.eq(#e.reader:calls_of("create_highlight"), 1, "not created again")
+end)
+
+T.case("notes: changed on the device, in Reader, and on both (merged)", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox", "first")
+    e.sync()
+    local rid = item.rw_id
+    -- Device side.
+    item.note = "device edit"
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.sent.notes, 1)
+    T.eq(e.reader.docs[rid].notes, "device edit")
+    T.eq(e.store:get("d1").highlights[rid].note, "device edit")
+    -- Reader side.
+    e.reader:edit(rid, { notes = "reader edit" })
+    r = e.sync()
+    no_problems(r)
+    T.eq(r.taken.notes, 1)
+    T.eq(r.sent.notes, 0)
+    T.eq(item.note, "reader edit")
+    T.eq(e.store:get("d1").highlights[rid].note, "reader edit")
+    -- Both.
+    item.note = "kobo text"
+    e.reader:edit(rid, { notes = "reader text" })
+    r = e.sync()
+    no_problems(r)
+    local merged = "On the Kobo:\nkobo text\n\nIn Reader:\nreader text"
+    T.eq(e.reader.docs[rid].notes, merged)
+    T.eq(item.note, merged)
+    T.eq(e.store:get("d1").highlights[rid].note, merged)
+    T.eq(r.sent.notes, 1)
+end)
+
+T.case("a note the device does not take is not stored as agreed, and the cursor stays", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox", "first")
+    e.sync()
+    local rid = item.rw_id
+    local cursor = e.store:cursor("highlights_after")
+    e.reader:edit(rid, { notes = "reader edit" })
+    e.dev.write_fails = true
+    local r = e.sync()
+    T.truthy(texts(r):find("KOReader could not set a note", 1, true))
+    T.eq(e.store:get("d1").highlights[rid].note, "first")
+    T.eq(e.store:cursor("highlights_after"), cursor, "the change will be fetched again")
+    e.dev.write_fails = nil
+    no_problems(e.sync())
+    T.eq(item.note, "reader edit")
+    T.eq(e.store:get("d1").highlights[rid].note, "reader edit")
+end)
+
+T.case("a highlight deleted on the device is deleted in Reader", function()
+    local e, file = synced_one()
+    local a = e.dev:highlight(file, "quick brown fox")
+    local b = e.dev:highlight(file, "lazy dog")
+    e.sync()
+    local rid = a.rw_id
+    e.dev:remove_item(file, a)
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.sent.deleted, 1)
+    T.eq(e.reader.docs[rid], nil)
+    T.eq(e.store:get("d1").highlights[rid], nil)
+    T.truthy(e.store:get("d1").highlights[b.rw_id])
+end)
+
+T.case("lost: a sidecar without the mark brings highlights back instead of deleting them", function()
+    local e, file = synced_one()
+    local a = e.dev:highlight(file, "quick brown fox")
+    e.dev:highlight(file, "lazy dog")
+    e.sync()
+    local rid = a.rw_id
+    -- KOReader's Reset: the sidecar is new, no highlights, no mark.
+    e.dev.books[file].items = {}
+    e.dev.books[file].linked = false
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.sent.deleted, 0)
+    T.eq(#e.reader:calls_of("delete"), 0)
+    T.truthy(e.reader.docs[rid], "still in Reader")
+    T.eq(e.store:get("d1").highlights[rid].state, "pending")
+    e.dev:open(file)
+    T.eq(Sync.place_pending(e.ctx, "d1").placed, 2)
+end)
+
+T.case("a rejected passage is remembered, not retried, and keeps the file", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "words Reader does not have")
+    local r = e.sync()
+    T.eq(r.sent.highlights, 0)
+    T.truthy(texts(r):find("Reader could not find this passage: words Reader does not have", 1, true))
+    local refused = e.store:get("d1").rejected[require("koboreadwise.kodoc").key(item)]
+    T.eq(refused.text, "words Reader does not have")
+    T.truthy(refused.reason:find("Could not find the highlight", 1, true))
+    T.eq(#e.reader:calls_of("create_highlight"), 1)
+    e.sync()
+    T.eq(#e.reader:calls_of("create_highlight"), 1, "not sent again")
+    -- Archived in Reader: the file stays while the rejected one is there.
+    e.reader:edit("d1", { location = "archive" })
+    r = e.sync()
+    T.eq(r.removed, 0)
+    T.truthy(e.dev.files[file])
+    T.truthy(texts(r):find("Kept on the device, Reader refused a highlight in it", 1, true))
+    -- The owner deletes it on the device: now the file goes.
+    e.dev:remove_item(file, item)
+    r = e.sync()
+    no_problems(r)
+    T.eq(r.removed, 1)
+    T.eq(e.dev.files[file], nil)
+    T.eq(e.store:get("d1"), nil)
+end)
+
+T.case("position: sent from the device, then no bounce", function()
+    local e, file = synced_one()
+    local book = e.dev.books[file]
+    book.page, book.last_read = 41, 1
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.sent.positions, 1)
+    T.near(e.reader.docs.d1.reading_progress, 0.4)
+    T.near(e.store:get("d1").progress, 0.4)
+    r = e.sync()
+    T.eq(r.sent.positions + r.taken.positions, 0, "no bounce")
+    T.eq(#e.reader:calls_of("update"), 1)
+end)
+
+T.case("position: taken with the book open jumps at once", function()
+    local e, file = synced_one()
+    e.dev:open(file)
+    e.reader:edit("d1", { reading_progress = 0.5 })
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.taken.positions, 1)
+    T.same(e.dev.jumps, { 0.5 })
+    T.eq(e.dev.books[file].page, 51)
+    T.eq(e.store:get("d1").progress, 0.5)
+    T.eq(e.store:get("d1").remote_progress, nil)
+    r = e.sync()
+    T.eq(r.sent.positions + r.taken.positions, 0, "no bounce")
+end)
+
+T.case("position: taken with the book closed waits in remote_progress until it is opened", function()
+    local e, file = synced_one()
+    e.dev.books[file].page = 11
+    e.sync() -- agreed 0.1
+    e.reader:edit("d1", { reading_progress = 0.5 })
+    local r = e.sync()
+    T.eq(r.taken.positions, 1)
+    T.eq(e.store:get("d1").remote_progress, 0.5)
+    T.near(e.store:get("d1").progress, 0.1)
+    -- Later syncs do not send the device's old place back, nor count again.
+    r = e.sync()
+    T.eq(r.sent.positions + r.taken.positions, 0)
+    T.eq(e.store:get("d1").remote_progress, 0.5, "the waiting position is kept")
+    T.near(e.reader.docs.d1.reading_progress, 0.5)
+    -- Left the inbox meanwhile: Reader's side unknown, still waiting.
+    T.eq(Sync.apply_position(e.ctx, "d1"), false, "not open")
+    e.dev:open(file)
+    T.eq(Sync.apply_position(e.ctx, "d1"), true)
+    T.same(e.dev.jumps, { 0.5 })
+    T.eq(e.store:get("d1").progress, 0.5)
+    T.eq(e.store:get("d1").remote_progress, nil)
+    T.eq(Sync.apply_position(e.ctx, "d1"), false, "nothing waits any more")
+    r = e.sync()
+    T.eq(r.sent.positions + r.taken.positions, 0, "no bounce after the jump")
+end)
+
+T.case("a new download keeps Reader's position as remote_progress", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One", reading_progress = 0.3 }
+    e.sync()
+    local rec = e.store:get("d1")
+    T.eq(rec.progress, 0.3)
+    T.eq(rec.remote_progress, 0.3)
+    local r = e.sync()
+    T.eq(r.sent.positions, 0, "the never opened book sends nothing")
+    e.dev:open(e.file("One"))
+    T.eq(Sync.apply_position(e.ctx, "d1"), true)
+    T.eq(e.dev.books[e.file("One")].page, 31)
+end)
+
+T.case("tags merged three ways and the document note merged", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One", tags = { "a", "b", "c" }, notes = "base" }
+    e.sync()
+    local rec = e.store:get("d1")
+    -- Device: remove b, add d. Reader meanwhile: remove c, add e.
+    rec.edits = { tags = { "a", "c", "d" }, note = "kobo note" }
+    e.reader:edit("d1", { tags = { "a", "b", "e" }, notes = "reader note" })
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.sent.edits, 1)
+    local u = e.reader:calls_of("update")
+    T.same(u[#u].fields.tags, { "a", "d", "e" })
+    T.eq(u[#u].fields.notes, "On the Kobo:\nkobo note\n\nIn Reader:\nreader note")
+    rec = e.store:get("d1")
+    T.same(rec.tags, { "a", "d", "e" })
+    T.eq(rec.note, u[#u].fields.notes)
+    T.eq(rec.edits, nil)
+    -- A note edit while Reader's is unchanged is sent as it is.
+    rec.edits = { note = "plain edit" }
+    e.sync()
+    T.eq(e.reader.docs.d1.notes, "plain edit")
+    -- Without edits the record takes Reader's.
+    e.reader:edit("d1", { tags = { "z" }, notes = "from reader", title = "Renamed" })
+    e.sync()
+    rec = e.store:get("d1")
+    T.same(rec.tags, { "z" })
+    T.eq(rec.note, "from reader")
+    T.eq(rec.title, "Renamed")
+end)
+
+T.case("finished: archived in Reader with position 1, and the file removed when all was confirmed", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox")
+    e.dev.books[file].finished = true
+    local r = e.sync()
+    no_problems(r)
+    T.truthy(item.rw_id)
+    local u = e.reader:calls_of("update")
+    T.eq(u[#u].fields.location, "archive")
+    T.eq(u[#u].fields.reading_progress, 1)
+    T.eq(e.reader.docs.d1.location, "archive")
+    T.eq(r.sent.moved, 1)
+    T.eq(r.removed, 1)
+    T.eq(e.dev.files[file], nil)
+    T.eq(e.store:get("d1"), nil)
+end)
+
+T.case("finished, but a note was refused: not archived, the file stays", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox")
+    e.sync()
+    item.note = "new"
+    e.dev.books[file].finished = true
+    e.reader:fail("update", 1, "rejected", "bad note")
+    local r = e.sync()
+    T.truthy(texts(r):find("Reader refused a note", 1, true))
+    T.eq(e.reader.docs.d1.location, "new")
+    T.eq(r.removed, 0)
+    T.truthy(e.dev.files[file])
+    -- The next sync sends it all.
+    r = e.sync()
+    no_problems(r)
+    T.eq(r.removed, 1)
+    T.eq(e.reader.docs.d1.location, "archive")
+end)
+
+T.case("Archive and Move to Later chosen on the device", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One" }
+    e.reader:add_doc{ id = "d2", title = "Two" }
+    e.sync()
+    e.store:get("d1").edits = { location = "archive" }
+    e.store:get("d2").edits = { location = "later" }
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.sent.moved, 2)
+    T.eq(r.removed, 2)
+    T.eq(e.reader.docs.d1.location, "archive")
+    T.eq(e.reader.docs.d2.location, "later")
+end)
+
+T.case("a document that left the inbox is removed, but not while it is open", function()
+    local e, file = synced_one()
+    e.dev:open(file)
+    e.reader:edit("d1", { location = "archive" })
+    local r = e.sync()
+    T.eq(r.removed, 0)
+    T.truthy(texts(r):find("One: Kept on the device, it is open.", 1, true))
+    T.truthy(e.store:get("d1"))
+    e.dev:close()
+    r = e.sync()
+    no_problems(r)
+    T.eq(r.removed, 1)
+    T.same(e.dev.removed, { file })
+end)
+
+T.case("nothing is removed after a failed or a cancelled listing", function()
+    local e, file = synced_one()
+    e.reader:edit("d1", { location = "archive" })
+    e.reader:fail("list", 1, "timeout", "timed out")
+    local r = e.sync()
+    T.eq(r.ok, false)
+    T.same(r.stopped, { kind = "timeout", error = "timed out", step = "list" })
+    T.truthy(e.dev.files[file])
+    -- A second page that fails.
+    for i = 1, 120 do e.reader:add_doc{ id = string.format("x%03d", i), category = "video" } end
+    e.reader:fail("list", 2, "status")
+    r = e.sync()
+    T.eq(r.stopped.step, "list")
+    T.truthy(e.dev.files[file])
+    T.eq(#e.reader:calls_of("update"), 0)
+    -- Cancelled before the listing.
+    e.cancel = function() return true end
+    r = e.sync()
+    T.same(r.stopped, { kind = "cancelled", error = "cancelled", step = "list" })
+    T.truthy(e.dev.files[file])
+    e.cancel = nil
+    T.eq(e.sync().removed, 1)
+end)
+
+T.case("a fatal failure midway keeps the cursor and loses nothing; the next run completes", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One", html = "<p>alpha beta gamma</p>" }
+    e.reader:add_doc{ id = "d2", title = "Two", html = "<p>delta epsilon zeta</p>" }
+    e.sync()
+    local cursor = e.store:cursor("highlights_after")
+    local a = e.dev:highlight(e.file("One"), "alpha beta")
+    local b = e.dev:highlight(e.file("Two"), "delta epsilon")
+    local rh = e.reader:add_highlight("d2", "zeta", "from reader")
+    e.reader:add_doc{ id = "d3", title = "Three" }
+    e.reader:fail("create_highlight", 2, "status", "Reader answered 502")
+    local r = e.sync()
+    T.eq(r.ok, false)
+    T.same(r.stopped, { kind = "status", error = "Reader answered 502", step = "highlights" })
+    T.eq(r.sent.highlights, 1, "the first document's highlight went")
+    T.truthy(a.rw_id)
+    T.eq(b.rw_id, nil)
+    T.truthy(e.store:get("d1").highlights[a.rw_id], "saved")
+    T.eq(e.store:cursor("highlights_after"), cursor, "the cursor did not move")
+    T.eq(e.store:get("d3"), nil, "the download had not started")
+    -- The next run does the rest.
+    r = e.sync()
+    no_problems(r)
+    T.eq(r.sent.highlights, 1)
+    T.truthy(b.rw_id)
+    T.eq(e.store:get("d2").highlights[rh].state, "pending")
+    T.truthy(e.store:get("d3"))
+    T.eq(#e.reader:highlights_of("d1"), 1, "nothing sent twice")
+    T.truthy(e.store:cursor("highlights_after") > cursor)
+end)
+
+T.case("a fatal failure of a document's update stops at step documents", function()
+    local e, file = synced_one()
+    e.dev.books[file].page = 30
+    e.reader:fail("update", 1, "rate_limited", "Reader is busy")
+    local r = e.sync()
+    T.same(r.stopped, { kind = "rate_limited", error = "Reader is busy", step = "documents" })
+    T.eq(r.sent.positions, 0)
+    T.eq(e.store:get("d1").progress, 0, "not claimed")
+    T.eq(e.sync().sent.positions, 1)
+end)
+
+T.case("cancel between documents and during a download", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One" }
+    e.reader:add_doc{ id = "d2", title = "Two" }
+    e.sync()
+    for _, title in ipairs({ "One", "Two" }) do
+        e.dev:open(e.file(title))
+        e.dev.books[e.file(title)].page = 50
+    end
+    e.dev:close()
+    local asked = 0
+    e.cancel = function()
+        asked = asked + 1
+        return asked > 4 -- the inbox, the highlights, document 1, its update; then stop
+    end
+    local r = e.sync()
+    T.eq(r.ok, false)
+    T.eq(r.stopped.kind, "cancelled")
+    T.eq(r.sent.positions, 1)
+    -- During a download: Epub's progress asks too.
+    e.cancel = nil
+    e.reader:add_doc{ id = "d3", title = "Three" }
+    e.cancel = function() return #e.dev.built > 2 end
+    r = e.sync()
+    T.same(r.stopped, { kind = "cancelled", error = "cancelled", step = "download" })
+    T.eq(e.store:get("d3"), nil)
+    e.cancel = nil
+    no_problems(e.sync())
+    T.truthy(e.store:get("d3"))
+end)
+
+T.case("a file deleted by hand is marked removed and not downloaded again", function()
+    local e, file = synced_one()
+    e.dev.files[file] = nil
+    local r = e.sync()
+    no_problems(r)
+    local rec = e.store:get("d1")
+    T.eq(rec.removed, true)
+    T.eq(rec.file, nil)
+    T.eq(#e.dev.built, 1)
+    e.sync()
+    T.eq(#e.dev.built, 1, "not downloaded again")
+    e.reader:edit("d1", { location = "archive" })
+    e.sync()
+    T.eq(e.store:get("d1"), nil, "forgotten once it left the inbox")
+end)
+
+T.case("no_content is recorded as skipped once; another build failure is tried again", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "Empty", html = "   " }
+    e.reader:add_doc{ id = "d2", title = "Broken" }
+    e.dev.epub_fail.d2 = "write"
+    local r = e.sync()
+    T.truthy(r.ok)
+    T.truthy(texts(r):find("Empty: Reader has no text for this document", 1, true))
+    T.truthy(texts(r):find("Could not make the book", 1, true))
+    T.eq(e.store:get("d1").skipped, "no_content")
+    T.eq(e.store:get("d1").file, nil)
+    T.eq(e.store:get("d2"), nil)
+    T.eq(e.store:cursor("highlights_after"), nil, "a document not handled keeps the cursor")
+    e.dev.epub_fail.d2 = nil
+    r = e.sync()
+    no_problems(r)
+    T.eq(#e.dev.built, 3, "only d2 built again")
+    T.truthy(e.store:get("d2").file)
+    e.reader:edit("d1", { location = "archive" })
+    e.sync()
+    T.eq(e.store:get("d1"), nil)
+end)
+
+T.case("file names: safe for FAT, at most 80 bytes, numbered when taken", function()
+    T.eq(Sync.safe_name('a/b\\c:d*e?f"g<h>i|j'), "a b c d e f g h i j")
+    T.eq(Sync.safe_name("  ..Dots and spaces.. "), "Dots and spaces")
+    T.eq(Sync.safe_name("tab\there\1"), "tab here")
+    T.eq(Sync.safe_name("..."), "Untitled")
+    T.eq(Sync.safe_name(nil), "Untitled")
+    local long = string.rep("\195\169", 50) -- 100 bytes of e acute
+    local s = Sync.safe_name(long)
+    T.eq(#s, 80)
+    T.eq(s, string.rep("\195\169", 40))
+    local odd = "a" .. string.rep("\195\169", 50)
+    T.eq(#Sync.safe_name(odd), 79, "not cut inside a character")
+    T.eq(Sync.safe_name(string.rep("x", 79) .. " y"), string.rep("x", 79), "no trailing space after the cut")
+    local e = setup()
+    e.dev.files[FOLDER .. "/Same.epub"] = "a file of the owner"
+    e.reader:add_doc{ id = "d1", title = "Same" }
+    e.reader:add_doc{ id = "d2", title = "Same" }
+    no_problems(e.sync())
+    T.eq(e.store:get("d1").file, FOLDER .. "/Same (2).epub")
+    T.eq(e.store:get("d2").file, FOLDER .. "/Same (3).epub")
+end)
+
+T.case("cursor: a new document older than the cursor is fetched from its created_at", function()
+    local e = setup()
+    local old = e.reader:now()
+    local old_highlight = e.reader:tick()
+    e.reader:tick(100)
+    e.reader:add_doc{ id = "d1", title = "One" }
+    e.reader:add_highlight("d1", "Text")
+    e.sync()
+    local cursor = e.store:cursor("highlights_after")
+    -- A document saved long ago comes back into the inbox, with a
+    -- highlight older than the cursor.
+    e.reader:add_doc{ id = "d0", title = "Old", created_at = old, location = "later" }
+    e.reader.docs.d0.updated_at = old
+    local hid = e.reader:add_highlight("d0", "Text")
+    e.reader.docs[hid].updated_at = old_highlight
+    e.reader.docs.d0.location = "new"
+    local r = e.sync()
+    no_problems(r)
+    local lists = e.reader:calls_of("list")
+    T.eq(lists[5].category, "highlight")
+    T.eq(lists[5].updatedAfter, old)
+    T.eq(e.store:get("d0").highlights[hid].state, "pending")
+    T.eq(e.store:cursor("highlights_after"), cursor, "never moves back")
+end)
+
+T.case("cursor: an unreadable sidecar with a Reader change holds and keeps the cursor", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox")
+    e.sync()
+    local cursor = e.store:cursor("highlights_after")
+    e.reader:edit(item.rw_id, { notes = "changed in Reader" })
+    e.dev.books[file].unreadable = true
+    e.dev.books[file].finished = true
+    local r = e.sync()
+    T.truthy(texts(r):find("Could not read this book's highlights", 1, true))
+    T.truthy(texts(r):find("could not be read", 1, true))
+    T.eq(e.store:cursor("highlights_after"), cursor)
+    e.dev.books[file].unreadable = nil
+    e.dev.books[file].finished = false
+    no_problems(e.sync())
+    T.eq(item.note, "changed in Reader", "fetched again and applied")
+    T.truthy(e.store:cursor("highlights_after") > cursor)
+end)
+
+T.case("no fetch without a cursor and without a document to fetch for", function()
+    local e = setup()
+    e.reader:add_doc{ id = "v1", category = "video" }
+    no_problems(e.sync())
+    T.eq(#e.reader:calls_of("list"), 1)
+    T.eq(e.store:cursor("highlights_after"), nil)
+end)
+
+T.case("the report's counts match what happened", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One", html = "<p>alpha beta gamma delta</p>" }
+    e.reader:add_doc{ id = "d2", title = "Two" }
+    e.sync()
+    local f1 = e.file("One")
+    local a = e.dev:highlight(f1, "alpha beta", "n1")
+    local b = e.dev:highlight(f1, "gamma delta")
+    e.sync()
+    a.note = "n2"
+    e.dev:remove_item(f1, b)
+    e.dev:highlight(f1, "brand new")          -- rejected
+    e.dev:highlight(f1, "beta gamma")         -- created
+    e.dev.books[f1].page = 21
+    e.reader:add_highlight("d2", "Text of", "x") -- imported
+    e.reader:edit("d2", { reading_progress = 0.25 })
+    e.reader:edit("d2", { location = "later" })
+    e.reader:add_doc{ id = "d3", title = "Three" }
+    local r = e.sync()
+    T.truthy(r.ok)
+    T.same(r.sent, { highlights = 1, notes = 1, deleted = 1, positions = 1, edits = 0, moved = 0 })
+    T.same(r.taken, { documents = 1, highlights = 1, notes = 0, positions = 0 })
+    T.eq(r.removed, 1, "d2 left the inbox")
+    T.eq(r.pending, 0, "d2's pending highlight left with it")
+    T.eq(#r.problems, 1)
+    T.eq(r.problems[1].id, "d1")
+    T.eq(r.problems[1].title, "One")
+end)
+
+T.case("the token never appears in a problem or progress text", function()
+    local TOKEN = "TopSecretToken0123456789abcdefghijklmnop"
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One" }
+    e.sync()
+    e.dev:open(e.file("One"))
+    e.dev:close()
+    e.dev.books[e.file("One")].page = 40
+    -- The real Api over a client that answers the list and fails the update
+    -- with a body quoting the token.
+    local answers = {
+        { status = 200, body = '{"results":[{"id":"d1","title":"One","category":"article","reading_progress":0}],"nextPageCursor":null}' },
+        { status = 400, body = "bad request for Token " .. TOKEN },
+        { status = 500, body = "server error, token " .. TOKEN },
+    }
+    e.ctx.api = assert(Api.new({
+        token = function() return TOKEN end,
+        https = { request = function() local a = table.remove(answers, 1) a.ok = a.status < 300 a.kind = not a.ok and "status" or nil a.headers = {} return a end },
+    }))
+    e.store:set_cursor("highlights_after", nil)
+    e.store:get("d1").highlights_fetched = true
+    local r = e.sync()
+    T.truthy(texts(r):find("Reader refused the reading position", 1, true))
+    for _, p in ipairs(r.problems) do T.falsy(p.text:find(TOKEN, 1, true), "token in a problem") end
+    for _, p in ipairs(e.progress) do T.falsy(p:find(TOKEN, 1, true), "token in progress") end
+    -- And in a fatal stop.
+    answers = { { status = 500, body = "token " .. TOKEN } }
+    r = e.sync()
+    T.eq(r.stopped.kind, "status")
+    T.falsy(r.stopped.error:find(TOKEN, 1, true))
+end)
+
+T.case("position: a book never opened here takes the place Reader moved to", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One" }
+    e.sync()
+    T.eq(e.store:get("d1").remote_progress, nil)
+    e.reader:edit("d1", { reading_progress = 0.6 })
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.taken.positions, 1)
+    T.eq(e.store:get("d1").remote_progress, 0.6)
+    T.eq(#e.reader:calls_of("update"), 0, "nothing is sent for a book never opened")
+    r = e.sync()
+    T.eq(r.taken.positions, 0, "not counted again")
+    e.dev:open(e.file("One"))
+    T.eq(Sync.apply_position(e.ctx, "d1"), true)
+    T.eq(e.dev.books[e.file("One")].page, 61)
+end)
+
+T.case("position: none is sent for a PDF, Reader's is still taken", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "Paper", category = "pdf" }
+    e.sync()
+    local file = e.file("Paper")
+    e.dev:open(file)
+    e.dev:close()
+    e.dev.books[file].page = 41
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.sent.positions, 0)
+    T.eq(#e.reader:calls_of("update"), 0)
+    -- Finished still archives it, without a position.
+    e.dev.books[file].finished = true
+    r = e.sync()
+    no_problems(r)
+    local u = e.reader:calls_of("update")
+    T.same(u[#u].fields, { location = "archive" })
+    T.eq(r.removed, 1)
+end)
+
+T.case("a refused update is sent again part by part: one refused field does not hold the others", function()
+    local e, file = synced_one()
+    e.dev.books[file].page = 41
+    e.store:get("d1").edits = { tags = { "kept" }, location = "archive" }
+    -- Reader refuses the whole update, then the position alone.
+    e.reader:fail("update", 1, "rejected", "bad field")
+    e.reader:fail("update", 2, "rejected", "reading_progress is not allowed")
+    local r = e.sync()
+    T.truthy(r.ok)
+    T.eq(#r.problems, 1)
+    T.eq(texts(r), "One: Reader refused the reading position (reading_progress is not allowed)")
+    local u = e.reader:calls_of("update")
+    T.eq(#u, 4, "all at once, then position, tags, move")
+    T.same(u[3].fields, { tags = { "kept" } })
+    T.same(u[4].fields, { location = "archive" })
+    T.eq(r.sent.edits, 1)
+    T.eq(r.sent.moved, 1)
+    T.eq(r.sent.positions, 0)
+    T.eq(r.removed, 1, "a refused position does not keep the file")
+    T.eq(e.reader.docs.d1.location, "archive")
+end)
+
+T.case("a refused note of the document holds the move back, the tags still go", function()
+    local e, file = synced_one()
+    e.store:get("d1").edits = { tags = { "kept" }, note = "my note", location = "archive" }
+    e.reader:fail("update", 1, "rejected", "bad field")
+    e.reader:fail("update", 3, "rejected", "the note is too long")
+    local r = e.sync()
+    T.eq(texts(r), "One: Reader refused the note (the note is too long)")
+    local u = e.reader:calls_of("update")
+    T.eq(#u, 3, "all at once, tags, note; no move")
+    T.eq(e.reader.docs.d1.location, "new")
+    T.eq(r.removed, 0)
+    T.truthy(e.dev.files[file])
+    local edits = e.store:get("d1").edits
+    T.eq(edits.tags, nil, "the tags went through")
+    T.eq(edits.note, "my note")
+    T.eq(edits.location, "archive")
+    T.same(e.store:get("d1").tags, { "kept" })
+    -- Nothing is lost: the next sync sends the rest.
+    r = e.sync()
+    no_problems(r)
+    T.eq(e.reader.docs.d1.notes, "my note")
+    T.eq(e.reader.docs.d1.location, "archive")
+    T.eq(r.removed, 1)
+end)
+
+T.case("a document without text is asked for again once Reader changed it", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "Late", html = "" }
+    local r = e.sync()
+    T.eq(e.store:get("d1").skipped, "no_content")
+    local asked = #e.dev.built
+    r = e.sync()
+    no_problems(r)
+    T.eq(#e.dev.built, asked, "not asked again while nothing changed")
+    -- Reader finished reading the page.
+    e.reader:edit("d1", { html_content = "<p>Here it is.</p>" })
+    r = e.sync()
+    no_problems(r)
+    T.eq(r.taken.documents, 1)
+    T.eq(e.store:get("d1").skipped, nil)
+    T.truthy(e.dev.files[e.file("Late")])
+end)
+
+T.case("a fault in the plugin concerns one document: the others sync, its file and the cursor stay", function()
+    local e = setup()
+    e.reader:add_doc{ id = "d1", title = "One" }
+    e.reader:add_doc{ id = "d2", title = "Two" }
+    e.sync()
+    local cursor = e.store:cursor("highlights_after")
+    for _, title in ipairs({ "One", "Two" }) do
+        e.dev:open(e.file(title))
+        e.dev:close()
+    end
+    e.dev.books[e.file("Two")].page = 41
+    e.reader:add_highlight("d2", "Text of d2.")
+    e.reader:edit("d1", { location = "archive" })
+    local traces = {}
+    e.ctx.log = function(text) traces[#traces + 1] = text end
+    local read = e.dev.kodoc.read
+    e.dev.kodoc.read = function(ui, file)
+        if file == e.file("One") then error("attempt to index a nil value") end
+        return read(ui, file)
+    end
+    local r = e.sync()
+    T.truthy(r.ok, "the sync went on")
+    T.truthy(texts(r):find("A fault in the plugin", 1, true))
+    T.truthy(texts(r):find("attempt to index a nil value", 1, true))
+    T.truthy(texts(r):find("One: A fault in the plugin", 1, true))
+    T.eq(#traces, 1)
+    T.truthy(traces[1]:find("stack traceback", 1, true))
+    T.eq(r.sent.positions, 1, "the other document synced")
+    T.eq(r.taken.highlights, 1)
+    T.eq(r.removed, 0)
+    T.truthy(e.dev.files[e.file("One")], "the document that faulted keeps its file")
+    T.eq(e.store:cursor("highlights_after"), cursor, "the cursor stays")
+    -- Mended: the next sync finishes.
+    e.dev.kodoc.read = read
+    r = e.sync()
+    no_problems(r)
+    T.eq(r.removed, 1)
+end)
+
+T.case("seconds: ISO times in UTC and with offsets", function()
+    T.eq(Sync.seconds("1970-01-01T00:00:00Z"), 0)
+    T.eq(Sync.seconds("2000-03-01T00:00:00+00:00"), 951868800)
+    T.eq(Sync.seconds("2000-03-01T01:00:00+01:00"), 951868800)
+    T.near(Sync.seconds("2026-12-18T10:00:00.250000Z") - Sync.seconds("2026-12-18T10:00:00Z"), 0.25)
+    T.eq(Sync.seconds("yesterday"), nil)
+    T.same(Sync.tag_names({ b = { name = "B" }, a = { name = "A" } }), { "A", "B" })
+    T.same(Sync.tag_names({ "y", "x" }), { "x", "y" })
+end)

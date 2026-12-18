@@ -18,6 +18,17 @@ Requirements, as found on this machine (Linux aarch64): nothing to install. The 
 bench/run.sh bench/scenarios/smoke.lua    # the bench works: KOReader starts, opens a book
 bench/run.sh bench/scenarios/facts.lua    # the KOReader facts below (about 12 s)
 bench/run.sh bench/scenarios/tls.lua      # KOReader's luasec trusts the stand-in with ca.pem only
+
+# The plugin itself:
+bench/run.sh bench/scenarios/shell.lua         # it loads, the menu, the token file, the token check, Library
+bench/run.sh bench/scenarios/epub.lua          # Epub.build: the three fixture articles open, text, pictures, TOC, cover
+bench/run.sh bench/scenarios/kodoc.lua         # Kodoc: highlights, notes, position, finished, open and closed books, removing a file
+bench/run.sh bench/scenarios/placement.lua     # Reader's highlights found and drawn; the stored text sent back
+bench/run.sh bench/scenarios/sync.lua          # Sync end to end through the real menu, six syncs (about 20 s)
+bench/run.sh bench/scenarios/sync_trouble.lua  # Reader fails, wrong token, a pause, a failure midway, Stop, the gesture action
+bench/run.sh bench/scenarios/update.lua        # Update against the real GitHub releases (needs the network)
+bench/run.sh bench/scenarios/live_tls.lua      # the real readwise.io with a made-up token (needs the network)
+bench/run.sh --plugin <unzipped release>/koboreadwise.koplugin bench/scenarios/sync.lua   # a release as published
 python3 bench/selftest_mock.py            # the stand-in server alone, over HTTPS
 ```
 
@@ -150,7 +161,7 @@ The item `{ page = pos0, pos0, pos1, text, note, drawer = "lighten", color, chap
 ### f. Marking finished
 
 - `ui.status:markBook(true)` is what "Mark as finished" at the end of a book calls (`ReaderStatus:markBook(mark_read)`): sets `summary.status = "complete"` and `summary.modified` in memory and the book info cache. It is not flushed: the sidecar still said `reading` until the book was closed, then `summary = { status = "complete", modified = "2026-12-18" }`. `BookList.getBookStatus(file)` returns `"complete"`.
-- `markBook()` without `true` toggles: complete becomes reading.
+- `markBook()` without `true` toggles: complete becomes reading. (`markBook(false)` behaved the same in the kodoc scenario.)
 - For a closed book KOReader's file manager uses `filemanagerutil.saveSummary(doc_settings_or_file, summary)` (sets `summary.status`, `modified`, flushes) plus `BookList.setBookInfoCacheProperty(file, "status", status)`.
 
 ### g. Writing a zip / EPUB from Lua
@@ -187,6 +198,19 @@ crengine renames every id in an EPUB to `_doc_fragment_<n>_ <id>` (n = the spine
 - An internal link `<a href="c1.xhtml#sec-boring">` appears in `getPageLinks()` with `section = "#_doc_fragment_0_ sec-boring"`.
 - Careful: `getPageFromXPointer` of an xpointer that does not resolve returns 1, not an error.
 
+### j. Seen while testing the plugin's modules
+
+- Reset of a book's settings (KOReader's own button, `filemanagerutil.genResetSettingsButton`) calls `DocSettings:purge`, which deletes the whole sidecar file: highlights and every plugin setting in it go together. Until the book is opened again there is no sidecar at all.
+- `ui.document.file` is the path as it was opened, not resolved through symbolic links, while KOReader keeps the history and collections by real path. A file removed through a linked path must be resolved before it is deleted (a deleted file has no real path), or both keep the entry.
+- Removing a file the way the file manager does leaves a dimmed entry in the history (KOReader's default; it goes with `autoremove_deleted_items_from_history`).
+- `document:getEPubCFIRangeFromXPointers` does not exist in v2026.07.1 (it is in KOReader's master); highlights are saved without `epubcfi` here.
+- KOReader draws no note mark by default (`highlight_note_marker` is nil); a note shows in the bookmark list and when the highlight is tapped.
+- `findAllText` on the 24 page fixture article took 3 to 12 ms on this machine. After a repaint it leaves no visible marks, with or without `clearSelection`.
+- The fixture pictures render in color, a 1200 px picture about 600 px wide at 300 dpi.
+- `Trapper:info` only sees a tap when it is called again (it gives UIManager 0.1 s each time), so a long wait has to call it every few seconds to stay stoppable. A tap on its message, then the confirm box's `ok_callback`, makes the next `Trapper:info` return false.
+- A plugin instance of the reader exists as soon as the book opens, before any of its menu was built; state a plugin builds lazily in its menu is not there yet when ReaderReady fires.
+- A two page article: a position from Reader of 0.25 lies in page 1, and the top of page 2 is 0.5, less than one page's width away. Deciding "moved" by distance missed that page turn; the plugin compares pages.
+
 ## Files
 
 ```
@@ -196,5 +220,5 @@ mock_readwise.py           the stand-in Readwise Reader API
 selftest_mock.py           checks the stand-in over HTTPS
 benchdriver.koplugin/      runs the scenario inside KOReader (main.lua, bench.lua = helpers)
 fixtures/                  libraries for the stand-in, articles in fixtures/articles/
-scenarios/                 smoke.lua, facts.lua (+ facts.result.json), tls.lua
+scenarios/                 one file per run (see Run); lib_epubs.lua and lib_sync.lua are shared helpers
 ```

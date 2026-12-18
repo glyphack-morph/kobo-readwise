@@ -275,9 +275,12 @@ end
 -- Returns the descriptions of what it closed.
 function B.close_dialogs()
     local closed = {}
+    -- The reader and the file manager themselves stay (the file manager's
+    -- widget has no name of its own to go by).
+    local reader, fm = B.ui(), B.fm()
     for i = #UIManager._window_stack, 1, -1 do
         local w = UIManager._window_stack[i] and UIManager._window_stack[i].widget
-        if w and w.name ~= "ReaderUI" and w.name ~= "filemanager" then
+        if w and w ~= reader and w ~= fm then
             local text = type(w.text) == "string" and w.text:sub(1, 120) or nil
             table.insert(closed, w.name or w.title or text or tostring(w))
             UIManager:close(w)

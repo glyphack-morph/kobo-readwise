@@ -7,11 +7,16 @@ pages, and 1 only for a finished document, so a page never claims to be
 the end. A fraction fetched from Reader opens the page that holds it.
 
 Which side wins is decided against the last value both sides agreed on
-(the record's progress): a side "moved" when it is at least one page away
-from it. Only one moved: that one wins, also backwards (the owner went
-back to reread). Both moved: the more recent one wins when both times are
-known, otherwise the further one. Sending a value and fetching it back
-gives the same page and "none", so a position never bounces.
+(the record's progress): a side "moved" when its value is on another page
+of the device's book than the agreed one, or says the document is finished
+(1) when the agreed one does not. Pages, not distance: in a book of two
+pages the agreed value can sit anywhere in page 1, and turning to page 2
+must still count. Only one moved: that one wins, also backwards (the owner
+went back to reread). Both moved: the more recent one wins when both times
+are known, otherwise the further one. Sending a value and fetching it back
+gives the same page and "none", so a position never bounces; nor does a
+document finished in Reader, which opens the last page here and stays
+agreed.
 
 A page count can differ between the device and Reader's idea of the
 document, and Reader may round what it stores, so page() allows a hair
@@ -58,25 +63,24 @@ function Position.page(fraction, pages)
     return math.max(1, math.min(page, pages))
 end
 
--- One page as a fraction (what counts as moving).
-local function step(pages)
+-- Whether a and b are different places: on different pages, or, when the
+-- page count is not known, UNKNOWN_STEP apart. Position.page's tolerance
+-- keeps a value sent and fetched back (or rounded by Reader) on its page.
+local function apart(a, b, pages)
     if valid_pages(pages) then
-        return 1 / math.floor(pages)
+        return Position.page(a, pages) ~= Position.page(b, pages)
     end
-    return Position.UNKNOWN_STEP
+    return math.abs(a - b) >= Position.UNKNOWN_STEP * (1 - Position.TOLERANCE)
 end
 
-local function moved(value, base, one_page)
+-- Whether `value` left the agreed `base` (0 before the first sync).
+local function moved(value, base, pages)
     if value == nil then
         return false
     end
-    -- The tolerance keeps a value sent and fetched back (or rounded by
-    -- Reader) from counting as a move.
-    local threshold = one_page * (1 - Position.TOLERANCE)
-    if base == nil then
-        return value >= threshold
-    end
-    return math.abs(value - base) >= threshold
+    base = base or 0
+    -- The end is past the last page: finished, where the agreed value is not.
+    return apart(value, base, pages) or (value >= 1 and base < 1)
 end
 
 --[[
@@ -95,9 +99,9 @@ agreed value. nil when nothing is agreed yet.
 function Position.decide(args)
     local base, here = args.base, args.here
     local there = args.there or 0
-    local one_page = step(args.pages)
-    local here_moved = moved(here, base, one_page)
-    local there_moved = moved(there, base, one_page)
+    local pages = args.pages
+    local here_moved = moved(here, base, pages)
+    local there_moved = moved(there, base, pages)
     if here_moved and not there_moved then
         return "send", here
     end
@@ -108,7 +112,7 @@ function Position.decide(args)
         return "none", base
     end
     -- Both moved.
-    if math.abs(here - there) < one_page * (1 - Position.TOLERANCE) then
+    if not apart(here, there, pages) and (here >= 1) == (there >= 1) then
         return "none", there
     end
     local ht, tt = args.here_time, args.there_time

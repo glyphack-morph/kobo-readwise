@@ -7,11 +7,16 @@ reader, plugin.shared holds what the file browser's instance and the
 reader's share:
   settings  koboreadwise.settings
   home      the top folder of the device's storage
-  fs        mode, read, remove (Store.real_fs)
+  library   the path of the library file (store.lua)
+  fs        mode, read, remove, rename (Store.real_fs)
   net       { socket, ssl } for the HTTPS client
   make_dir  function(path): true, or nil and why
   wifi      function(text, fn, failed): runs fn once Wi-Fi is connected
             (UpdateUI.when_connected)
+
+What the owner changes for the open document (tags, note, Archive, Move
+to Later) is kept in its record as `edits` and sent by the next sync, so
+all of it works offline.
 
 The access token is a secret: no text made here holds it.
 ]]
@@ -19,35 +24,35 @@ The access token is a secret: no text made here holds it.
 local T = require("ffi/util").template
 local _ = require("gettext")
 
-local Api = require("koboreadwise.api")
 local Dialogs = require("koboreadwise.dialogs")
 local Settings = require("koboreadwise.settings")
+local SyncUI = require("koboreadwise.sync_ui")
 
 local Menu = {}
 
--- Seconds one question to Readwise may take from the menu.
-Menu.DEADLINE = 30
+-- The types of documents, as Settings > Types names them.
+Menu.TYPE_NAMES = {
+    article = _("Articles"),
+    email = _("Emails"),
+    rss = _("Feed items"),
+    pdf = _("PDFs"),
+    epub = _("EPUBs"),
+    tweet = _("Tweets"),
+    video = _("Videos"),
+}
 
--- The Reader API for this plugin's settings, or nil and why.
-function Menu.api(plugin)
-    local settings = plugin.shared.settings
-    return Api.new{
-        net = plugin.shared.net,
-        https = plugin.shared.https,
-        token = function() return settings:get("token") end,
-        base = settings:get("api_base"),
-        cafile = settings:get("cafile"),
-        deadline = Menu.DEADLINE,
-    }
-end
-
--- What to say after a call to Readwise failed (an Api result).
-function Menu.failure_text(r)
-    if r.kind == "token" then
-        return _("Readwise did not accept the access token. Copy it again from readwise.io/access_token.")
+-- A menu entry that closes the menu before it acts: the action shows
+-- its own screens, or leaves the book the menu belongs to.
+local function closing(action)
+    return function(touchmenu)
+        if touchmenu and touchmenu.closeMenu then
+            touchmenu:closeMenu()
+        end
+        action()
     end
-    return T(_("Readwise could not be asked: %1"), r.error or r.kind)
 end
+
+-- The token.
 
 -- Where the owner can put the token file over USB: the top of the
 -- device's storage and the Readwise folder.
@@ -84,6 +89,46 @@ function Menu.take_token_file(plugin)
     return false
 end
 
+-- Asks for the access token typed on the device.
+function Menu.edit_token(plugin, touchmenu)
+    local settings = plugin.shared.settings
+    Dialogs.ask_text{
+        title = _("Readwise access token"),
+        description = T(_("Copy it from readwise.io/access_token.\n\nEasier from a computer: save it in a text file named %1 at the top of the e-reader's drive. The plugin reads the file when the Readwise menu opens, and deletes it."), Settings.TOKEN_FILE),
+        hint = settings:has_token() and _("a token is set; type a new one to replace it") or _("access token"),
+        save = function(text)
+            local ok = settings:set("token", text)
+            if not ok then
+                return nil, _("That is not a Readwise access token: it is one word of letters and digits, without spaces.")
+            end
+            if touchmenu then
+                touchmenu:updateItems()
+            end
+            return true
+        end,
+    }
+end
+
+-- Asks Readwise whether the stored token is good, and says so.
+function Menu.check_token(plugin)
+    plugin.shared.wifi(_("Waiting for Wi-Fi to check the access token…"), function()
+        local done = Dialogs.busy(_("Asking Readwise…"))
+        local api, why = SyncUI.api(plugin)
+        local r = api and api:check_token() or { ok = false, kind = "bug", error = why }
+        done()
+        if r.ok then
+            Dialogs.tell(_("Readwise accepted the access token."))
+        else
+            Dialogs.tell(SyncUI.failure_text(r))
+        end
+    end, {
+        no_wifi = _("Wi-Fi did not connect, so the access token could not be checked. Check Wi-Fi and try again."),
+        busy = _("Wi-Fi is still connecting from an earlier request. Try again in a moment."),
+    })
+end
+
+-- Library and Sync.
+
 -- Opens the Readwise folder in the file browser. An open book is closed
 -- first, as with KOReader's own file browser button.
 function Menu.open_library(plugin)
@@ -107,43 +152,268 @@ function Menu.open_library(plugin)
     end
 end
 
--- Asks for the access token typed on the device.
-function Menu.edit_token(plugin, touchmenu)
-    local settings = plugin.shared.settings
+-- Sync, from the menu or a gesture. A token file is looked for first.
+function Menu.sync(plugin)
+    Menu.take_token_file(plugin)
+    SyncUI.run(plugin)
+end
+
+-- The open document.
+
+-- The record of the open book and the library, or nil when no book of
+-- the library is open.
+function Menu.open_record(plugin)
+    return SyncUI.open_record(plugin)
+end
+
+local function same_list(a, b)
+    if #a ~= #b then
+        return false
+    end
+    for i = 1, #a do
+        if a[i] ~= b[i] then
+            return false
+        end
+    end
+    return true
+end
+
+--[[
+Keeps what the owner changed for a document until the next sync. key is
+"tags" (a list of names), "note" or "location" ("archive", "later"); nil,
+or the value Reader already has, takes the edit back. Says so when the
+library cannot be written, and returns whether it was.
+]]
+function Menu.set_edit(store, record, key, value)
+    if key == "tags" and value then
+        table.sort(value)
+        local known = { unpack(record.tags or {}) }
+        table.sort(known)
+        if same_list(value, known) then
+            value = nil
+        end
+    elseif key == "note" and (value or "") == (record.note or "") then
+        value = nil
+    end
+    local edits = record.edits or {}
+    edits[key] = value
+    record.edits = next(edits) and edits or nil
+    store:put(record)
+    local saved, why = store:save()
+    if not saved then
+        Dialogs.tell(T(_("The change could not be saved: %1"), tostring(why)))
+    end
+    return saved
+end
+
+-- The document's tags as the owner last left them.
+function Menu.tags_of(record)
+    return record.edits and record.edits.tags or record.tags or {}
+end
+
+-- Every tag on a document of the library, sorted.
+function Menu.known_tags(store)
+    local set, list = {}, {}
+    for __, record in store:each() do
+        for ___, tags in ipairs({ record.tags or {}, record.edits and record.edits.tags or {} }) do
+            for ____, tag in ipairs(tags) do
+                if not set[tag] then
+                    set[tag] = true
+                    list[#list + 1] = tag
+                end
+            end
+        end
+    end
+    table.sort(list)
+    return list
+end
+
+-- The tags of the open document as a menu: one entry per known tag, with
+-- a check mark when the document has it, and New tag.
+function Menu.tags_menu(plugin)
+    local items = {}
+    local function toggle(tag, on)
+        local record, store = Menu.open_record(plugin)
+        if not record then
+            return
+        end
+        local tags = {}
+        for __, t in ipairs(Menu.tags_of(record)) do
+            if t ~= tag then
+                tags[#tags + 1] = t
+            end
+        end
+        if on then
+            tags[#tags + 1] = tag
+        end
+        Menu.set_edit(store, record, "tags", tags)
+    end
+    local function has(tag)
+        local record = Menu.open_record(plugin)
+        for __, t in ipairs(record and Menu.tags_of(record) or {}) do
+            if t == tag then
+                return true
+            end
+        end
+        return false
+    end
+    local function tag_item(tag)
+        return {
+            text = tag,
+            checked_func = function() return has(tag) end,
+            callback = function() toggle(tag, not has(tag)) end,
+        }
+    end
+    local __, store = Menu.open_record(plugin)
+    for ___, tag in ipairs(store and Menu.known_tags(store) or {}) do
+        items[#items + 1] = tag_item(tag)
+    end
+    items[#items + 1] = {
+        text = _("New tag"),
+        keep_menu_open = true,
+        callback = function(touchmenu)
+            Dialogs.ask_text{
+                title = _("New tag"),
+                hint = _("tag"),
+                save = function(text)
+                    local tag = text:gsub("^%s+", ""):gsub("%s+$", "")
+                    if tag == "" or tag:find("[%c,]") then
+                        return nil, _("A tag is a short text without commas.")
+                    end
+                    if not has(tag) then
+                        toggle(tag, true)
+                        -- Before New tag, which stays last.
+                        table.insert(items, #items, tag_item(tag))
+                    end
+                    if touchmenu then
+                        touchmenu:updateItems()
+                    end
+                    return true
+                end,
+            }
+        end,
+    }
+    return items
+end
+
+-- The note of the open document, to read and change.
+function Menu.edit_note(plugin)
+    local record, store = Menu.open_record(plugin)
+    if not record then
+        return
+    end
+    local note = record.note or ""
+    if record.edits and record.edits.note ~= nil then
+        note = record.edits.note
+    end
     Dialogs.ask_text{
-        title = _("Readwise access token"),
-        description = T(_("Copy it from readwise.io/access_token.\n\nEasier from a computer: save it in a text file named %1 at the top of the e-reader's drive. The plugin reads the file when the Readwise menu opens, and deletes it."), Settings.TOKEN_FILE),
-        hint = settings:has_token() and _("a token is set; type a new one to replace it") or _("access token"),
+        title = _("Note on this document"),
+        text = note,
+        multiline = true,
         save = function(text)
-            local ok = settings:set("token", text)
-            if not ok then
-                return nil, _("That is not a Readwise access token: it is one word of letters and digits, without spaces.")
-            end
-            if touchmenu then
-                touchmenu:updateItems()
-            end
-            return true
+            return Menu.set_edit(store, record, "note", text) or nil
         end,
     }
 end
 
--- Asks Readwise whether the stored token is good, and says so.
-function Menu.check_token(plugin)
-    local shared = plugin.shared
-    shared.wifi(_("Waiting for Wi-Fi to check the access token…"), function()
-        local done = Dialogs.busy(_("Asking Readwise…"))
-        local api, why = Menu.api(plugin)
-        local r = api and api:check_token() or { ok = false, kind = "bug", error = why }
-        done()
-        if r.ok then
-            Dialogs.tell(_("Readwise accepted the access token."))
-        else
-            Dialogs.tell(Menu.failure_text(r))
+-- The entries for the open document, none when it is not one of the
+-- library's.
+function Menu.document_items(plugin)
+    if not Menu.open_record(plugin) then
+        return {}
+    end
+    local function location_item(text, value)
+        local function chosen()
+            local record = Menu.open_record(plugin)
+            return record ~= nil and record.edits ~= nil and record.edits.location == value
         end
-    end, {
-        no_wifi = _("Wi-Fi did not connect, so the access token could not be checked. Check Wi-Fi and try again."),
-        busy = _("Wi-Fi is still connecting from an earlier request. Try again in a moment."),
-    })
+        return {
+            text = text,
+            checked_func = chosen,
+            callback = function()
+                local record, store = Menu.open_record(plugin)
+                if record then
+                    Menu.set_edit(store, record, "location", not chosen() and value or nil)
+                end
+            end,
+        }
+    end
+    local later = location_item(_("Move to Later at the next sync"), "later")
+    later.separator = true
+    return {
+        {
+            text_func = function()
+                local record = Menu.open_record(plugin)
+                local tags = record and Menu.tags_of(record) or {}
+                if #tags == 0 then
+                    return _("Tags: none")
+                end
+                return T(_("Tags: %1"), table.concat(tags, ", "))
+            end,
+            sub_item_table_func = function() return Menu.tags_menu(plugin) end,
+        },
+        {
+            text = _("Note"),
+            keep_menu_open = true,
+            callback = function() Menu.edit_note(plugin) end,
+        },
+        location_item(_("Archive at the next sync"), "archive"),
+        later,
+    }
+end
+
+-- Highlights that need a look.
+
+--[[
+The highlights that are not where they should be, as text, and how many:
+those from Reader that were not found in a book, and those made on the
+device that Reader did not take.
+]]
+function Menu.stray_highlights(store)
+    local Sync = require("koboreadwise.sync")
+    local lines, count = {}, 0
+    for __, record in store:each() do
+        local own = {}
+        for ___, entry in pairs(record.highlights or {}) do
+            if entry.state == "unplaced" then
+                own[#own + 1] = T(_("From Reader, %1:\n%2"), Sync.UNPLACED[entry.reason] or tostring(entry.reason),
+                    tostring(entry.text))
+            end
+        end
+        for ___, refused in pairs(record.rejected or {}) do
+            own[#own + 1] = T(_("Made here, Reader did not take it (%1):\n%2"), tostring(refused.reason),
+                tostring(refused.text))
+        end
+        if #own > 0 then
+            table.sort(own)
+            count = count + #own
+            lines[#lines + 1] = tostring(record.title or record.id)
+            for ___, line in ipairs(own) do
+                lines[#lines + 1] = "• " .. line
+            end
+            lines[#lines + 1] = ""
+        end
+    end
+    return table.concat(lines, "\n"), count
+end
+
+-- Settings.
+
+function Menu.types_menu(plugin)
+    local settings = plugin.shared.settings
+    local items = {}
+    for __, category in ipairs(Settings.CATEGORIES) do
+        items[#items + 1] = {
+            text = Menu.TYPE_NAMES[category] or category,
+            checked_func = function() return not settings:skips(category) end,
+            callback = function()
+                local skip = settings:get("skip")
+                skip[category] = not skip[category] or nil
+                settings:set("skip", skip)
+            end,
+        }
+    end
+    return items
 end
 
 function Menu.settings(plugin)
@@ -168,6 +438,10 @@ function Menu.settings(plugin)
                 Menu.check_token(plugin)
             end,
         },
+        {
+            text = _("Types to download"),
+            sub_item_table_func = function() return Menu.types_menu(plugin) end,
+        },
     }
 end
 
@@ -175,21 +449,49 @@ end
 -- also when a token file is looked for.
 function Menu.items(plugin)
     Menu.take_token_file(plugin)
-    return {
+    local items = {
         {
             text = _("Library"),
-            callback = function()
-                Menu.open_library(plugin)
-            end,
+            keep_menu_open = true,
+            callback = closing(function() Menu.open_library(plugin) end),
         },
         {
-            text = _("Settings"),
-            sub_item_table_func = function()
-                return Menu.settings(plugin)
-            end,
+            text = _("Sync"),
+            keep_menu_open = true,
+            callback = closing(function() Menu.sync(plugin) end),
             separator = true,
         },
     }
+    for __, item in ipairs(Menu.document_items(plugin)) do
+        items[#items + 1] = item
+    end
+    local function strays()
+        local store = SyncUI.store(plugin)
+        if not store then
+            return "", 0
+        end
+        return Menu.stray_highlights(store)
+    end
+    items[#items + 1] = {
+        text_func = function()
+            local __, count = strays()
+            return count == 0 and _("Highlights not placed: none") or T(_("Highlights not placed: %1"), count)
+        end,
+        enabled_func = function()
+            local __, count = strays()
+            return count > 0
+        end,
+        keep_menu_open = true,
+        callback = function()
+            Dialogs.show_text(_("Highlights not placed"), (strays()))
+        end,
+    }
+    items[#items + 1] = {
+        text = _("Settings"),
+        sub_item_table_func = function() return Menu.settings(plugin) end,
+        separator = true,
+    }
+    return items
 end
 
 return Menu

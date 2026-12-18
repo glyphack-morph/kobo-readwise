@@ -1,0 +1,332 @@
+--[[
+Sync on the screen (sync_ui.lua) over the stand-ins of
+tests/fake_koreader.lua. The sync engine itself is a stand-in here
+(package.loaded["koboreadwise.sync"] for the length of a case): these
+tests are about what the owner sees and what the engine is handed.
+]]
+
+local T = require("helper")
+local FakeHttps = require("fake_https")
+local KO = require("fake_koreader")
+local Settings = require("koboreadwise.settings")
+
+local SyncUI = KO.load("sync_ui")
+local UIManager = KO.UIManager
+
+local TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefghijklmn"
+local HOME = "/mnt/onboard"
+
+local function report(fields)
+    local r = {
+        ok = true,
+        sent = { highlights = 0, notes = 0, deleted = 0, positions = 0, edits = 0, moved = 0 },
+        taken = { documents = 0, highlights = 0, notes = 0, positions = 0 },
+        placed = 0, unplaced = 0, pending = 0, removed = 0,
+        problems = {},
+    }
+    for k, v in pairs(fields or {}) do
+        r[k] = v
+    end
+    return r
+end
+
+-- A plugin instance in the file browser. opts: token (false for none),
+-- wifi (false: it does not come on).
+local function plugin(opts)
+    opts = opts or {}
+    KO.reset()
+    local settings = Settings.new(KO.settings_store(), HOME)
+    assert(settings:set("cafile", "/test/ca.pem"))
+    if opts.token ~= false then
+        assert(settings:set("token", TOKEN))
+    end
+    local web = FakeHttps.new{ hosts = { ["pictures.example"] = { routes = {
+        ["GET /a.png"] = { status = 200, body = "PNGDATA" },
+    } } } }
+    local p = { web = web, refreshed = 0 }
+    p.ui = { file_chooser = { refreshPath = function() p.refreshed = p.refreshed + 1 end } }
+    p.shared = {
+        settings = settings,
+        home = HOME,
+        library = KO.temp_dir() .. "/library.json",
+        fs = { mode = function() end, remove = function() end, rename = function() end },
+        net = web.net,
+        zip = function() end,
+        make_dir = function() return true end,
+        wifi = function(text, fn, failed)
+            p.wifi_text = text
+            if opts.wifi == false then
+                UIManager:show(KO.InfoMessage:new{ text = failed.no_wifi })
+            else
+                fn()
+            end
+        end,
+    }
+    return p
+end
+
+-- Runs fn with `engine` as the sync engine.
+local function with_engine(engine, fn)
+    local saved = package.loaded["koboreadwise.sync"]
+    package.loaded["koboreadwise.sync"] = engine
+    local ok, err = pcall(fn)
+    package.loaded["koboreadwise.sync"] = saved
+    assert(ok, err)
+end
+
+T.case("Sync without a token says where to set it and asks for nothing", function()
+    local p = plugin{ token = false }
+    with_engine({ run = function() error("must not run") end }, function()
+        SyncUI.run(p)
+    end)
+    T.eq(p.wifi_text, nil, "Wi-Fi is not even asked for")
+    T.truthy(KO.top().text:find("no access token yet", 1, true))
+end)
+
+T.case("Sync without Wi-Fi says so and does not run", function()
+    local p = plugin{ wifi = false }
+    with_engine({ run = function() error("must not run") end }, function()
+        SyncUI.run(p)
+    end)
+    T.truthy(KO.top().text:find("nothing was synced", 1, true))
+end)
+
+T.case("a sync: the engine gets its tools, its progress lines show, then the report and a fresh file list", function()
+    local p = plugin()
+    local got
+    with_engine({
+        run = function(ctx)
+            got = ctx
+            T.eq(KO.PluginShare.pause_auto_suspend, true, "the device stays awake meanwhile")
+            ctx.progress("Reading the inbox")
+            ctx.progress("Document 1 of 2: Small tools")
+            T.falsy(ctx.cancelled())
+            return report{ taken = { documents = 2, highlights = 3, notes = 0, positions = 1 }, pending = 3 }
+        end,
+    }, function()
+        SyncUI.run(p)
+    end)
+    T.truthy(p.wifi_text:find("Wi-Fi", 1, true))
+    -- What the engine was handed.
+    T.eq(got.store, SyncUI.store(p), "the library")
+    T.eq(got.settings, p.shared.settings)
+    T.eq(got.ui, p.ui)
+    T.eq(type(got.api.list), "function")
+    T.eq(got.zip, p.shared.zip)
+    T.eq(got.epub, require("koboreadwise.epub"))
+    T.eq(got.kodoc, require("koboreadwise.kodoc"))
+    for _, name in ipairs({ "mode", "remove", "rename", "make_dir" }) do
+        T.eq(type(got.fs[name]), "function", "fs." .. name)
+    end
+    -- What the owner saw.
+    T.same(KO.trapper.infos, { "Syncing with Readwise…", "Reading the inbox", "Document 1 of 2: Small tools" })
+    T.same(KO.trapper.paused, { "Stop the sync?", "Stop", "Continue" })
+    T.eq(KO.trapper.resets, 1, "the progress message is taken away")
+    T.eq(KO.PluginShare.pause_auto_suspend, nil, "auto suspend is as it was")
+    T.eq(p.refreshed, 1)
+    T.eq(#KO.shown, 1)
+    T.eq(KO.top().kind, "InfoMessage")
+    T.eq(KO.top().text, table.concat({
+        "Sync finished.",
+        "",
+        "Documents downloaded: 2",
+        "Highlights taken from Reader: 3",
+        "Reading positions taken from Reader: 1",
+        "",
+        "Highlights that wait for their book to be opened: 3",
+    }, "\n"))
+    T.falsy(KO.all_text():find(TOKEN, 1, true))
+end)
+
+T.case("the engine's picture fetch goes over HTTPS with the size limit, and says why when it fails", function()
+    local p = plugin()
+    local ctx = assert(SyncUI.context(p))
+    T.eq(ctx.fetch("https://pictures.example/a.png", 100), "PNGDATA")
+    T.eq(p.web.requests[1].headers["authorization"], nil, "the token goes to Readwise only")
+    local body, why = ctx.fetch("https://pictures.example/a.png", 3)
+    T.eq(body, nil)
+    T.truthy(type(why) == "string" and why ~= "")
+    body, why = ctx.fetch("http://pictures.example/a.png", 100)
+    T.eq(body, nil, "plain http is not fetched")
+    T.truthy(why)
+end)
+
+T.case("tapping the progress message stops the sync at the engine's next look", function()
+    local p = plugin()
+    KO.trapper.dismiss_at = 2
+    local looks = {}
+    with_engine({
+        run = function(ctx)
+            looks[1] = ctx.cancelled()
+            ctx.progress("Reading the inbox")
+            looks[2] = ctx.cancelled()
+            ctx.progress("not shown any more")
+            return report{ ok = false, stopped = { kind = "cancelled", step = "list" } }
+        end,
+    }, function()
+        SyncUI.run(p)
+    end)
+    T.same(looks, { false, true })
+    T.same(KO.trapper.infos, { "Syncing with Readwise…", "Reading the inbox" })
+    T.truthy(KO.top().text:find("Sync stopped. What was done so far is saved", 1, true))
+end)
+
+T.case("a pause Readwise asks for counts down, and can be stopped", function()
+    local p = plugin()
+    local waited, stopped_wait
+    with_engine({
+        run = function(ctx)
+            waited = ctx.api.wait(5)
+            return report()
+        end,
+    }, function()
+        SyncUI.run(p)
+    end)
+    T.eq(waited, true)
+    T.eq(KO.slept, 5)
+    T.same(KO.trapper.infos, {
+        "Syncing with Readwise…",
+        "Readwise asks for a pause. Going on in 5 s…",
+        "Readwise asks for a pause. Going on in 3 s…",
+        "Readwise asks for a pause. Going on in 1 s…",
+    })
+
+    p = plugin()
+    KO.trapper.dismiss_at = 3
+    with_engine({
+        run = function(ctx)
+            stopped_wait = ctx.api.wait(60)
+            return report{ ok = false, stopped = { kind = "cancelled" } }
+        end,
+    }, function()
+        SyncUI.run(p)
+    end)
+    T.eq(stopped_wait, false, "the engine is told to stop waiting")
+    T.eq(KO.slept, SyncUI.WAIT_STEP, "one nap, then the stop was seen")
+end)
+
+T.case("a fault inside the engine is said in one line, and auto suspend is put back", function()
+    local p = plugin()
+    KO.PluginShare.pause_auto_suspend = false
+    with_engine({ run = function() error("boom in step three") end }, function()
+        SyncUI.run(p)
+    end)
+    T.eq(KO.PluginShare.pause_auto_suspend, false)
+    T.eq(KO.trapper.resets, 1)
+    T.truthy(KO.top().text:find("stopped on a fault in the plugin", 1, true))
+    T.truthy(KO.top().text:find("boom in step three", 1, true))
+    T.falsy(KO.top().text:find("stack traceback", 1, true), "only the first line")
+end)
+
+T.case("a library file that cannot be read: nothing runs and the owner is told", function()
+    local p = plugin()
+    local f = assert(io.open(p.shared.library, "wb"))
+    f:write("{ not json")
+    f:close()
+    with_engine({ run = function() error("must not run") end }, function()
+        SyncUI.run(p)
+    end)
+    T.truthy(KO.top().text:find("library file could not be read, so nothing was changed", 1, true))
+end)
+
+T.case("the report: every count that is not zero, nothing to do, a stop with its reason, problems as a list", function()
+    local text, long = SyncUI.report_text(report())
+    T.eq(text, "Sync finished.\nNothing had changed on either side.")
+    T.falsy(long)
+
+    text = SyncUI.report_text(report{
+        sent = { highlights = 2, notes = 1, deleted = 1, positions = 3, edits = 1, moved = 1 },
+        taken = { documents = 0, highlights = 0, notes = 2, positions = 0 },
+        placed = 4, unplaced = 1, removed = 2,
+    })
+    T.eq(text, table.concat({
+        "Sync finished.",
+        "",
+        "Documents that left the device: 2",
+        "Highlights sent to Reader: 2",
+        "Notes sent to Reader: 1",
+        "Highlights deleted in Reader: 1",
+        "Reading positions sent: 3",
+        "Documents whose tags or note were sent: 1",
+        "Documents archived or moved to Later: 1",
+        "Notes taken from Reader: 2",
+        "Highlights placed in their books: 4",
+        "",
+        "Highlights not found in the text: 1",
+    }, "\n"))
+
+    -- What waits is how things stand, not something this sync did.
+    text = SyncUI.report_text(report{ pending = 7 })
+    T.eq(text, "Sync finished.\nNothing had changed on either side.\n\nHighlights that wait for their book to be opened: 7")
+
+    text = SyncUI.report_text(report{ ok = false, stopped = { kind = "timeout", error = "took longer than 60 seconds", step = "documents" },
+        sent = { highlights = 1, notes = 0, deleted = 0, positions = 0, edits = 0, moved = 0 } })
+    T.truthy(text:find("Sync stopped. Readwise could not be reached: took longer than 60 seconds", 1, true))
+    T.truthy(text:find("Sync again does the rest", 1, true))
+    T.truthy(text:find("Highlights sent to Reader: 1", 1, true), "what was done is still listed")
+
+    text = SyncUI.report_text(report{ ok = false, stopped = { kind = "token", error = "Reader did not accept the access token" } })
+    T.truthy(text:find("did not accept the access token. Copy it again", 1, true))
+
+    text, long = SyncUI.report_text(report{ problems = {
+        { id = "d1", title = "Small tools", text = "Reader could not find this passage: A small tool does" },
+        { text = "The inbox has 2 documents without text." },
+    } })
+    T.truthy(long)
+    T.truthy(text:find("To look at (2):\n• Small tools: Reader could not find this passage: A small tool does\n• The inbox has 2 documents without text.", 1, true))
+    T.falsy(text:find("Nothing had changed", 1, true))
+end)
+
+T.case("a report with problems opens as a text to page through", function()
+    local p = plugin()
+    with_engine({
+        run = function() return report{ problems = { { title = "A", text = "kept on the device, it is open" } } } end,
+    }, function()
+        SyncUI.run(p)
+    end)
+    T.eq(KO.top().kind, "TextViewer")
+    T.eq(KO.top().title, "Readwise sync")
+    T.truthy(KO.top().text:find("• A: kept on the device, it is open", 1, true))
+end)
+
+T.case("opening a book of the library: Reader's position is jumped to with a notice, waiting highlights are placed", function()
+    local p = plugin()
+    local store = assert(SyncUI.store(p))
+    assert(store:put{ id = "doc1", file = "/mnt/onboard/Readwise/A.epub", title = "A" })
+    local calls = {}
+    local engine = {
+        apply_position = function(ctx, id)
+            calls[#calls + 1] = "position " .. id
+            T.eq(ctx.ui, p.ui)
+            return false
+        end,
+        place_pending = function(_, id)
+            calls[#calls + 1] = "place " .. id
+            return { placed = 1, unplaced = 0 }
+        end,
+    }
+    -- Another book: nothing.
+    p.ui = { document = { file = "/mnt/onboard/Books/novel.epub" } }
+    with_engine(engine, function() SyncUI.opened(p) end)
+    T.same(calls, {})
+    -- The library's book, Reader had no newer position.
+    p.ui = { document = { file = "/mnt/onboard/Readwise/A.epub" } }
+    with_engine(engine, function() SyncUI.opened(p) end)
+    T.same(calls, { "position doc1", "place doc1" })
+    T.eq(#KO.shown, 0)
+    -- It needs no network settings: a broken server address changes nothing.
+    calls = {}
+    p.shared.settings.get = function() error("no settings are read on opening a book") end
+    with_engine(engine, function() SyncUI.opened(p) end)
+    T.same(calls, { "position doc1", "place doc1" })
+    -- And when it jumped.
+    engine.apply_position = function() return true end
+    with_engine(engine, function() SyncUI.opened(p) end)
+    T.eq(KO.top().kind, "Notification")
+    T.eq(KO.top().text, "Moved to your place in Reader.")
+    -- In the file browser there is no document.
+    p.ui = {}
+    calls = {}
+    with_engine(engine, function() SyncUI.opened(p) end)
+    T.same(calls, {})
+end)

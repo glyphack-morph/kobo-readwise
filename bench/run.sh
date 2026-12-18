@@ -14,6 +14,8 @@
 #     --x11           use the X server on $DISPLAY (default :99) instead of
 #                     SDL's offscreen driver
 #     --quiet         print only the result, not where things are
+#     --plugin DIR    test this koboreadwise.koplugin folder (for example an
+#                     unzipped release) instead of the source next to bench/
 #
 # A scenario asks for things in comment lines anywhere in it:
 #   -- bench: server=basic        start the stand-in with fixtures/basic.json
@@ -35,7 +37,8 @@ while [ $# -gt 0 ]; do
         --screen) SCREEN="$2"; shift 2 ;;
         --x11) X11=1; shift ;;
         --quiet) QUIET=1; shift ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        --plugin) PLUGIN="$(realpath "$2")"; shift 2 ;;
+        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
         -*) echo "run: unknown option $1" >&2; exit 5 ;;
         *) break ;;
     esac

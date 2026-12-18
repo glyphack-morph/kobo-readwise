@@ -262,12 +262,16 @@ T.case("update: PATCH with the fields, id escaped, empty tags sent as []", funct
     T.eq(https.calls[2].body, '{"tags":[]}')
 end)
 
-T.case("update: 404 is gone, 400 is rejected, 500 is status", function()
-    local api = new_api({ { status = 404 }, { status = 400, body = "bad key" }, { status = 500, body = "oops" } })
+T.case("update: 404 is gone, 400 and any other 4xx is rejected, 500 is status", function()
+    local api = new_api({ { status = 404 }, { status = 400, body = "bad key" }, { status = 422, body = "no" },
+        { status = 500, body = "oops" } })
     T.eq(api:update("x", { notes = "" }).kind, "gone")
     local r = api:update("x", { notes = "" })
     T.eq(r.kind, "rejected")
     T.eq(r.error, "bad key")
+    r = api:update("x", { notes = "" })
+    T.eq(r.kind, "rejected")
+    T.eq(r.status, 422)
     r = api:update("x", { notes = "" })
     T.eq(r.kind, "status")
     T.eq(r.status, 500)
