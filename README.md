@@ -2,7 +2,7 @@
 
 A KOReader plugin that keeps your Readwise Reader inbox on the e-reader and syncs both ways: reading position, highlights with their notes, document tags, the document note, and "finished" (archived in Reader). You read offline; one Sync does everything when you are online.
 
-Status: v0.2.0 has everything below. It was tested in a real KOReader (the Linux build, off screen) against a stand-in Readwise server, see [bench/](bench/README.md). It has not yet run against a real Readwise account or on a Kobo; if something is off there, `tools/readwise_probe.py` shows what Reader really answers, and the fix arrives with Readwise > Update.
+Status: since v0.2.0 the plugin has everything below. It was tested in a real KOReader (the Linux build, off screen) against a stand-in Readwise server, see [bench/](bench/README.md). It has not yet run against a real Readwise account or on a Kobo; if something is off there, `tools/readwise_probe.py` shows what Reader really answers, and the fix arrives with Readwise > Update.
 
 License: AGPL-3.0, like KOReader and kobo-draw. The updater, the HTTPS client and the test runner come from [kobo-draw](https://github.com/glyphack-morph/kobo-draw).
 
@@ -19,20 +19,35 @@ License: AGPL-3.0, like KOReader and kobo-draw. The updater, the HTTPS client an
 
 ## Install
 
-Once, over USB:
+On the computer, with the Kobo connected over USB:
+
+```bash
+curl -fsSL https://github.com/glyphack-morph/kobo-readwise/releases/latest/download/install.sh | bash
+```
+
+It finds the Kobo (`/Volumes/KOBOeReader` on a Mac), downloads the latest release, checks it against its SHA-256 and puts `koboreadwise.koplugin` into `.adds/koreader/plugins/` on it. The first time it asks for your access token from [readwise.io/access_token](https://readwise.io/access_token): paste it (it is not shown), or press Enter to do that later. The token goes into `readwise-token.txt` at the top of the Kobo's drive, which the plugin reads once and deletes. Then eject the Kobo and start KOReader. Without a Kobo connected, or without KOReader on it, the installer says so and changes nothing.
+
+Run it again any time to put the latest release on the Kobo. For another version, a test version too, take the installer from that version's own release and name its tag:
+
+```bash
+curl -fsSL https://github.com/glyphack-morph/kobo-readwise/releases/download/v0.2.1-test.1/install.sh | KOBOREADWISE_VERSION=v0.2.1-test.1 bash
+```
+
+`KOBOREADWISE_KOBO=/path/to/its/drive` says where the Kobo is when the installer does not find it.
+
+USB is needed only once. After that, every new version: Readwise > Update, over Wi-Fi. It downloads the release from GitHub, checks it and asks to restart KOReader. Update is kept apart from the rest of the plugin, so a version with a fault elsewhere can still be replaced by the next one.
+
+By hand, the installer's steps are:
 
 1. Download `koboreadwise.koplugin.zip` from the [latest release](https://github.com/glyphack-morph/kobo-readwise/releases/latest) and unzip it. It holds one folder, `koboreadwise.koplugin`.
-2. Connect the Kobo to the computer and copy that folder into `.adds/koreader/plugins/` on the Kobo's drive (`.adds` is a hidden folder; on a Mac, Cmd+Shift+. shows it in Finder).
-3. Put your access token on the Kobo as well: copy it from [readwise.io/access_token](https://readwise.io/access_token) and save it in a plain text file named `readwise-token.txt` at the top of the Kobo's drive. On a Mac, with the token copied: `pbpaste > /Volumes/KOBOeReader/readwise-token.txt` in Terminal (TextEdit saves rich text, which is not accepted).
-4. Eject the Kobo and start KOReader. The tools tab of the top menu (the wrench) now has Readwise. Opening it reads the token file and deletes it.
-
-After that, every new version: Readwise > Update, over Wi-Fi. It downloads the release from GitHub, checks it and asks to restart KOReader. Update is kept apart from the rest of the plugin, so a version with a fault elsewhere can still be replaced by the next one.
+2. Copy that folder into `.adds/koreader/plugins/` on the Kobo's drive (`.adds` is a hidden folder; on a Mac, Cmd+Shift+. shows it in Finder).
+3. Save your access token in a plain text file named `readwise-token.txt` at the top of the Kobo's drive. On a Mac, with the token copied: `pbpaste > /Volumes/KOBOeReader/readwise-token.txt` in Terminal (TextEdit saves rich text, which is not accepted). Or type it on the Kobo: Readwise > Settings > Access token.
 
 Settings > Check the access token asks Readwise whether the token works.
 
 ## Using it
 
-Everything is under the tools tab (the wrench) > Readwise.
+Everything is under the tools tab (the wrench) > Readwise, the first entry there (the second when kobo-draw's Draw is installed too).
 
 - **Sync** does everything, in both directions, and ends with a short report. The first one downloads your Inbox; a large Inbox takes a while because Reader allows 20 list requests a minute (the screen counts down when Reader asks for a pause). Tap the progress message to stop; what was done is kept and the next Sync does the rest. Sync can also be bound to a gesture (KOReader's gesture manager > General > Readwise: sync).
 - **Library** opens the Readwise folder. Open a document like any book.

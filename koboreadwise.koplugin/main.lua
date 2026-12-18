@@ -52,6 +52,25 @@ local function share()
     return shared
 end
 
+-- Puts the Readwise entry at the top of the Tools tab, in the file browser
+-- and in the reader. Draw (kobo-draw) puts itself first the same way, so
+-- with both installed the order is Draw, Readwise whichever loads first.
+local function pin_to_tools()
+    for __, name in ipairs({ "ui/elements/filemanager_menu_order", "ui/elements/reader_menu_order" }) do
+        local tools = require(name).tools
+        local at, pinned = 1, false
+        for i, id in ipairs(tools) do
+            pinned = pinned or id == "koboreadwise"
+            if id == "kobodraw" then
+                at = i + 1
+            end
+        end
+        if not pinned then
+            table.insert(tools, at, "koboreadwise")
+        end
+    end
+end
+
 local Readwise = WidgetContainer:extend{
     name = "koboreadwise",
     is_doc_only = false,
@@ -60,6 +79,7 @@ local Readwise = WidgetContainer:extend{
 function Readwise:init()
     -- In a pcall: the menu, with Update in it, must be registered whatever
     -- happens here.
+    pcall(pin_to_tools)
     pcall(self.onDispatcherRegisterActions, self)
     if self.ui and self.ui.menu then
         self.ui.menu:registerToMainMenu(self)

@@ -5,7 +5,9 @@ name: release
 # the tag (version.lua) and the zip's SHA-256 goes along as
 # koboreadwise.koplugin.zip.sha256: Readwise > Update on the device
 # compares the stamp with the versions on GitHub and checks the download
-# against it.
+# against it. install.sh goes along too: the README's one line install
+# fetches it from the latest release, and it puts that release's zip on a
+# Kobo connected over USB.
 #
 # A tag with a pre-release part, like v0.2.0-test.1, is a test version:
 # built the same way, but published as a pre-release, so GitHub's latest
@@ -53,6 +55,10 @@ jobs:
           fi
           (cd stage && zip -qr ../dist/koboreadwise.koplugin.zip koboreadwise.koplugin)
           (cd dist && sha256sum koboreadwise.koplugin.zip > koboreadwise.koplugin.zip.sha256)
+      - name: Add the installer, after it installed the zip just made into a stand-in Kobo
+        run: |
+          bash tools/test_install.sh dist
+          cp install.sh dist/install.sh
       - uses: actions/upload-artifact@v4
         with:
           name: kobo-readwise-plugin
