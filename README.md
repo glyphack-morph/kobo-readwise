@@ -2,7 +2,7 @@
 
 A KOReader plugin that keeps your Readwise Reader inbox on the e-reader and syncs both ways: reading position, highlights with their notes, document tags, the document note, and "finished" (archived in Reader). You read offline; one Sync does everything when you are online.
 
-Status: being built. Install and use instructions come with the first release.
+Status: being built. The first versions hold the Readwise menu, the access token and Update, so the plugin is installed over USB once and every later version arrives over Wi-Fi. Sync comes in the versions after that. The "What it does" list below describes the finished plugin.
 
 License: AGPL-3.0, like KOReader and kobo-draw. The updater, the HTTPS client and the test runner come from [kobo-draw](https://github.com/glyphack-morph/kobo-draw).
 
@@ -16,6 +16,19 @@ License: AGPL-3.0, like KOReader and kobo-draw. The updater, the HTTPS client an
 - Marking a document finished archives it in Reader at the next sync and removes it from the device. So does Archive in the Readwise menu, for a document you do not want to finish. A document you move out of the Inbox in Reader leaves the device at the next sync.
 - Everything is in one folder, opened with Readwise > Library.
 - Updates over Wi-Fi from GitHub releases: Readwise > Update.
+
+## Install
+
+Once, over USB:
+
+1. Download `koboreadwise.koplugin.zip` from the [latest release](https://github.com/glyphack-morph/kobo-readwise/releases/latest) and unzip it. It holds one folder, `koboreadwise.koplugin`.
+2. Connect the Kobo to the computer and copy that folder into `.adds/koreader/plugins/` on the Kobo's drive (`.adds` is a hidden folder; on a Mac, Cmd+Shift+. shows it in Finder).
+3. Put your access token on the Kobo as well: copy it from [readwise.io/access_token](https://readwise.io/access_token) and save it in a plain text file named `readwise-token.txt` at the top of the Kobo's drive. On a Mac, with the token copied: `pbpaste > /Volumes/KOBOeReader/readwise-token.txt` in Terminal (TextEdit saves rich text, which is not accepted).
+4. Eject the Kobo and start KOReader. The tools tab of the top menu (the wrench) now has Readwise. Opening it reads the token file and deletes it.
+
+After that, every new version: Readwise > Update, over Wi-Fi. It downloads the release from GitHub, checks it and asks to restart KOReader. Update is kept apart from the rest of the plugin, so a version with a fault elsewhere can still be replaced by the next one.
+
+Settings > Check the access token asks Readwise whether the token works.
 
 ## Design
 

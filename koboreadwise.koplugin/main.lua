@@ -1,0 +1,101 @@
+--[[
+Readwise plugin: reads the Readwise Reader inbox on the e-reader and syncs
+position, highlights, notes and tags both ways (see the README).
+
+This file wires the plugin into KOReader and stays small on purpose. It
+needs only the loader and, for Update, the update modules. Everything else
+is loaded inside a guard when the Readwise menu opens, so a version with a
+fault elsewhere still shows Tools > Readwise > Update, and the next
+version can be installed over Wi-Fi.
+]]
+
+local plugin_dir = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
+dofile(plugin_dir .. "/loader.lua").register(plugin_dir)
+
+local InfoMessage = require("ui/widget/infomessage")
+local UIManager = require("ui/uimanager")
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local logger = require("logger")
+local T = require("ffi/util").template
+local _ = require("gettext")
+
+-- LuaSocket and LuaSec for the HTTPS client. ssl is nil on a KOReader
+-- build without LuaSec; the client says so when asked for a request.
+local function network()
+    local ssl, err = require("koboreadwise.tls").load_ssl()
+    if not ssl then
+        logger.warn("koboreadwise: LuaSec cannot be loaded:", err)
+    end
+    return { socket = require("socket"), ssl = ssl }
+end
+
+-- What the file browser's instance and the reader's share, made once per
+-- KOReader start, when first needed (see menu.lua for the fields).
+local shared
+local function share()
+    if shared then
+        return shared
+    end
+    local DataStorage = require("datastorage")
+    local Device = require("device")
+    local util = require("util")
+    local home = Device.home_dir or DataStorage:getDataDir()
+    shared = {
+        home = home:gsub("/+$", ""),
+        settings = require("koboreadwise.settings").open(home),
+        fs = require("koboreadwise.store").real_fs(),
+        net = network(),
+        make_dir = function(path) return util.makePath(path) end,
+        wifi = require("koboreadwise.update_ui").when_connected,
+    }
+    return shared
+end
+
+local Readwise = WidgetContainer:extend{
+    name = "koboreadwise",
+    is_doc_only = false,
+}
+
+function Readwise:init()
+    if self.ui and self.ui.menu then
+        self.ui.menu:registerToMainMenu(self)
+    end
+end
+
+function Readwise:addToMainMenu(menu_items)
+    menu_items.koboreadwise = {
+        text = _("Readwise"),
+        sorting_hint = "tools",
+        sub_item_table_func = function() return self:menu() end,
+    }
+end
+
+-- The Readwise submenu, built each time it opens: the entries of
+-- menu.lua, then Update. A failure while building the first part is
+-- logged and shown as an entry, and never takes Update away.
+function Readwise:menu()
+    local ok, items = xpcall(function()
+        self.shared = share()
+        return require("koboreadwise.menu").items(self)
+    end, debug.traceback)
+    if not ok then
+        local message = tostring(items)
+        logger.err("koboreadwise: building the menu failed:", message)
+        items = { {
+            text = _("The plugin failed to start (tap for details)"),
+            keep_menu_open = true,
+            separator = true,
+            callback = function()
+                UIManager:show(InfoMessage:new{
+                    text = T(_("The Readwise plugin failed to start. Update still works: a newer version may fix this.\n\n%1"), message),
+                })
+            end,
+        } }
+    end
+    -- Update reads self.net when tapped.
+    self.net = self.net or network()
+    items[#items + 1] = require("koboreadwise.update_ui").menu_item(self)
+    return items
+end
+
+return Readwise
