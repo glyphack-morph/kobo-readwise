@@ -36,13 +36,14 @@ One rule decides each thing, in one place.
 
 ### The rules of sync
 
-1. Send first, then fetch, then remove. Removing a file from the device is the last step and only happens for a document whose highlights, notes, position and edits were all confirmed by Reader in this same sync.
+1. Read both sides, then send, then take, then remove. For each document the device's highlights, the record and what Reader changed are compared once (`highlights.lua`), so a note changed on both sides is merged and never overwritten. Removing a file from the device is the last step and only happens for a document whose highlights, notes, position and edits were all confirmed by Reader in this same sync.
 2. Nothing is removed after a failed or cancelled listing. A document is only "gone from the inbox" when the whole inbox list was read.
-3. A side may delete only what it has seen synced. A highlight is deleted in Reader only when it carried a Reader id on the device and the owner removed it there. A missing or unreadable sidecar never counts as "deleted".
+3. A side may delete only what it has seen synced. A highlight is deleted in Reader only when it carried a Reader id on the device and the owner removed it there. A missing or unreadable sidecar never counts as "deleted". Neither does a sidecar that never held a link: the plugin marks each sidecar it writes a link into (`koboreadwise_linked`), and when a record says highlights were placed but the sidecar has no mark (KOReader's "Reset" was used on the book), the highlights are placed again instead of deleted in Reader.
 4. A built EPUB is never rebuilt: KOReader's highlight positions depend on its structure.
 5. Text is never changed on the way in. The text KOReader shows must be the text Reader has, or Reader cannot place a highlight.
 6. Every network step can fail and be repeated. Creating a highlight is safe to repeat (Reader answers with the existing one).
-7. The document that is open is never removed.
+7. The document that is open is never removed. It leaves at the first sync after it was closed.
+8. A failure that concerns one thing (Reader refuses one highlight, one document has no text) is noted and the sync goes on. A failure of the connection, the token or Reader as a whole stops the sync where it is; what was done is saved, the rest happens at the next Sync.
 
 ### Which documents
 
@@ -55,11 +56,13 @@ Reader location `new` (the Inbox), every category except the ones switched off i
 ```
 id               Reader document id
 file             path of the EPUB on the device; nil when it is not on the device
-title, author, category, source_url, site_name, word_count, saved_at
+title, author, category, source_url, site_name, word_count, created_at, saved_at
+text_length      characters of the document's text (Epub.build), to turn a highlight's
+                 offset into "how far into the book"
 tags             list of tag names, as last seen in Reader
 note             the document note, as last seen in Reader
 progress         reading position (0..1) both sides last agreed on; nil before the first sync of it
-remote_progress  a position fetched from Reader that the device has not jumped to yet; nil when none
+remote_progress  a position taken from Reader that the device has not jumped to yet; nil when none
 edits            made on the device, not sent yet: { tags = {names} or nil, note = "text" or nil,
                  location = "archive" or "later" or nil }
 highlights       { [Reader highlight id] = { text, note, offset, state, reason } }
@@ -68,12 +71,18 @@ highlights       { [Reader highlight id] = { text, note, offset, state, reason }
                           "pending"  fetched, to be placed when the book is next open
                           "unplaced" could not be found in the text (reason says why)
                           "gone"     Reader no longer has it; left alone on the device
+rejected         { [KOReader highlight key] = Reader's reason }: highlights made on the device
+                 that Reader refused (it could not find the passage). Not sent again; while
+                 one is there the file is not removed.
+highlights_fetched  true once Reader's existing highlights of this document were asked for
+skipped          why the document has no file ("no_content": Reader has no text for it);
+                 not tried again
 removed          true when the owner deleted the file on the device: not downloaded again
 ```
 
 The link between a KOReader highlight and a Reader highlight is the field `rw_id` on the KOReader annotation item itself (KOReader keeps unknown fields). The record's `highlights` holds the last agreed note, for the three way comparison.
 
-The store also keeps `cursors.highlights_after`, the time up to which Reader's highlights were fetched.
+The store also keeps `cursors.highlights_after`, the newest `updated_at` among the highlights fetched from Reader so far (Reader's clock, never the device's).
 
 ### Modules (prefix `koboreadwise.`, see loader.lua)
 
@@ -84,7 +93,7 @@ Every module takes what it needs from outside as arguments, so tests pass fakes.
 | `https` | HTTPS client with the certificate and host name always checked. `Https.request{ net, method, url, headers, body, allow, max_bytes, deadline, sink, cafile }` returns `{ ok = true, status, headers, body }` for a 2xx answer and `{ ok = false, kind, status, headers, body, error }` otherwise (kind `status` for a non 2xx answer, with its body). `Https.get` is the same with GET. | sockets |
 | `tls`, `verified_tls`, `json`, `jsoncodec` | from kobo-draw, unchanged | |
 | `updater`, `update_ui` | self-update from GitHub releases, from kobo-draw | plugin folder |
-| `settings` | the owner's choices: token, folder, skipped categories, remove finished. One table of defaults and validation. | KOReader settings |
+| `settings` | the owner's choices: token, folder, skipped categories. One table of defaults and validation. | KOReader settings |
 | `api` | the Readwise endpoints, nothing else: list (one page), create_highlight, update, delete, tags, check_token. Waits out a 429 through the `wait(seconds)` function it is given. | `https` |
 | `store` | the records above | one file |
 | `epub` | `Epub.build{...}`: Reader's HTML and its pictures into one EPUB file, text untouched | files |
@@ -98,24 +107,32 @@ Every module takes what it needs from outside as arguments, so tests pass fakes.
 
 ### The sync steps (`sync.lua`)
 
-1. For every document on the device, send: new highlights, changed notes, deleted highlights, position, tag and note edits. Then, when it is marked finished or the owner chose Archive or Move to Later for it, and everything above was confirmed, move it there in Reader.
-2. Read the whole inbox list (metadata only). On failure stop here.
-3. Download documents that are in the inbox, allowed by type, not on the device and not `removed`.
-4. Refresh tags, note and position of documents on the device from the list.
-5. Fetch Reader's highlights changed since the cursor, keep those of documents on the device; place them at once in the open book, mark the rest pending.
-6. Remove from the device the documents that left the inbox (archived, moved or deleted in Reader, or archived in step 1), under rule 1.
+`Sync.run(ctx)` does everything and returns a report; `Sync.place_pending(ctx, id)` and `Sync.apply_position(ctx, id)` are the two things that also happen when a book is opened (main.lua calls them).
 
-The store is saved after each document, so a crash loses at most one step.
+1. **List the inbox.** `location=new`, all pages, without text. A failure stops the sync (nothing else is safe to decide without it).
+2. **Fetch Reader's changed highlights.** `category=highlight`, `updatedAfter` = the earlier of the cursor and the `created_at` of the oldest document whose highlights were never asked for (a new download, or the first sync). Grouped by `parent_id`; highlights of documents that are neither on the device nor about to be downloaded are ignored. The cursor becomes the newest `updated_at` seen, never moves back, and moves only at the end of a sync in which every document was handled, so a sync that stops early fetches the same highlights again.
+3. **Each document on the device**, one after the other, the store saved after each:
+   1. Read KOReader's side (`Kodoc.read`). A file that is gone was deleted by hand: the record is marked `removed`.
+   2. Highlights: `Highlights.plan{ known, here, there, lost }` and its actions carried out in order: link, create in Reader, send, take or merge a note, delete in Reader, import as pending, forget. A highlight Reader refuses goes to `rejected`; one Reader no longer has (404) becomes `gone`.
+   3. When the book is open, pending highlights are placed now (`Placement.find`, `Kodoc.add`); otherwise when it is next opened.
+   4. Position (`Position.decide`): send, or take. A taken position is jumped to at once in the open book, else kept as `remote_progress` for the next open.
+   5. Tags and note: edits made on the device are merged three ways with what Reader has now (a tag added or removed on either side stays added or removed; a note changed on both sides keeps both texts) and sent; without edits the record takes Reader's.
+   6. Finished on the device, or Archive or Move to Later chosen: when everything above went through, the document is moved in Reader.
+   One `PATCH` carries position, tags, note and location together.
+4. **Download** the documents in the inbox that have no record, of a type not switched off: one request for the text, then `Epub.build`. A position Reader already has is kept as `remote_progress`, and the highlights Reader already has for it (from step 2) are stored as pending. A document Reader has no text for is recorded as `skipped`.
+5. **Remove** from the device the documents that are no longer in the inbox (archived, moved or deleted in Reader, or moved in step 3), under rules 1, 2 and 7, with `Kodoc.remove_file`, which refuses a file that still holds a highlight Reader does not have.
+
+Cancel is asked between requests; what was done stays done.
 
 ### The menu
 
 Tools > Readwise:
 
 - Library: opens the Readwise folder in KOReader's file browser. All documents are EPUB files in that one folder; the plugin's own data is elsewhere (`<KOReader data dir>/koboreadwise/`).
-- Sync: everything, in the order above.
+- Sync: everything, in the order above, with a report at the end.
 - For the open document: Tags, Note, Archive, Move to Later. Archive and Move to Later are remembered offline and carried out at the next sync, after which the document leaves the device.
 - Highlights not placed.
-- Settings (token, folder, types, remove finished) and Update.
+- Settings (access token, types) and Update.
 
 The token from the computer: a text file named `readwise-token.txt` holding only the token, put at the top level of the device's storage over USB (on a Kobo that is `/mnt/onboard`, KOReader's `Device.home_dir`) or in the Readwise folder. The plugin looks for it when the Readwise menu opens and when Sync starts, keeps the token in its settings and removes the file, so the token does not stay in a visible file. Settings > Token also takes it typed on the device.
 

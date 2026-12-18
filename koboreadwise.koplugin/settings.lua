@@ -6,8 +6,6 @@ with one table of defaults and one check per setting:
   folder           where the EPUBs go; default a "Readwise" folder under
                    KOReader's home folder
   skip             the set of Reader categories not downloaded
-  remove_finished  remove a finished document from the device after it is
-                   archived in Reader
   api_base, cafile only the bench sets these, to reach a stand-in server
 
 Settings:get reads a stored value its check refuses (edited by hand, or
@@ -38,7 +36,6 @@ Settings.TOKEN_FILE = "readwise-token.txt"
 Settings.DEFAULTS = {
     token = "",
     skip = { video = true },
-    remove_finished = true,
     api_base = Api.BASE,
     cafile = nil,
 }
@@ -86,12 +83,6 @@ Settings.CHECKS = {
             end
         end
         return set
-    end,
-    remove_finished = function(v)
-        if type(v) ~= "boolean" then
-            return nil, "not true or false"
-        end
-        return v
     end,
     api_base = function(v)
         local host, why = Api.parse_base(v)

@@ -27,13 +27,12 @@ end
 
 local HOME = "/mnt/onboard"
 
-T.case("defaults: no token, folder under home, video skipped, remove finished", function()
+T.case("defaults: no token, folder under home, video skipped", function()
     local s = Settings.new(fake_store(), HOME .. "/")
     T.eq(s:get("token"), "")
     T.falsy(s:has_token())
     T.eq(s:get("folder"), "/mnt/onboard/Readwise")
     T.same(s:get("skip"), { video = true })
-    T.eq(s:get("remove_finished"), true)
     T.eq(s:get("api_base"), "https://readwise.io")
     T.eq(s:get("cafile"), nil)
     T.truthy(s:skips("video"))
@@ -60,15 +59,13 @@ T.case("set stores checked values and flushes; nil goes back to the default", fu
     T.same(s:get("skip"), { video = true, tweet = true })
     T.eq(s:set("skip", {}), true)
     T.falsy(s:skips("video"), "every type can be switched on")
-    T.eq(s:set("remove_finished", false), true)
-    T.eq(s:get("remove_finished"), false)
     T.eq(s:set("api_base", "https://localhost:8443/"), true)
     T.eq(s:get("api_base"), "https://localhost:8443")
     T.eq(s:set("cafile", "/tmp/ca.pem"), true)
     T.eq(s:get("cafile"), "/tmp/ca.pem")
-    T.eq(s:set("remove_finished", nil), true)
-    T.eq(s:get("remove_finished"), true)
-    T.eq(store.flushed, 8)
+    T.eq(s:set("cafile", nil), true)
+    T.eq(s:get("cafile"), nil)
+    T.eq(store.flushed, 7)
 end)
 
 T.case("set refuses bad values and changes nothing", function()
@@ -79,7 +76,6 @@ T.case("set refuses bad values and changes nothing", function()
         { "token", string.rep("a", 201) },
         { "folder", "relative/path" }, { "folder", "" }, { "folder", 1 },
         { "skip", { movie = true } }, { "skip", "video" },
-        { "remove_finished", "yes" },
         { "api_base", "http://readwise.io" }, { "api_base", "https://readwise.io/api" },
         { "cafile", "ca.pem" },
     }
@@ -100,7 +96,6 @@ T.case("a stored value its check refuses reads as the default", function()
     T.eq(s:get("token"), "")
     T.eq(s:get("folder"), "/mnt/onboard/Readwise")
     T.same(s:get("skip"), { video = true })
-    T.eq(s:get("remove_finished"), true)
     T.eq(s:get("api_base"), "https://readwise.io")
     T.eq(s:get("cafile"), nil)
 end)
