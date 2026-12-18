@@ -1,0 +1,64 @@
+name: release
+
+# Pushing a tag like v0.1.0 runs the tests, zips the plugin and attaches it
+# to a GitHub release for that tag. The plugin in the zip is stamped with
+# the tag (version.lua) and the zip's SHA-256 goes along as
+# koboreadwise.koplugin.zip.sha256: Readwise > Update on the device
+# compares the stamp with the versions on GitHub and checks the download
+# against it.
+#
+# A tag with a pre-release part, like v0.2.0-test.1, is a test version:
+# built the same way, but published as a pre-release, so GitHub's latest
+# release stays on the newest normal release. The device tells test
+# versions by the tag alone.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LuaJIT
+        run: sudo apt-get update && sudo apt-get install -y luajit
+      - name: Fetch KOReader's sha2.lua for the update tests
+        run: git clone --depth 1 https://github.com/koreader/koreader-base vendor/koreader/base
+      - name: Plugin tests
+        run: luajit koboreadwise.koplugin/tests/run.lua
+
+  plugin:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Zip the KOReader plugin without its tests, stamped with the tag, and its checksum
+        run: |
+          mkdir -p stage dist
+          rsync -a --exclude tests --exclude .DS_Store koboreadwise.koplugin stage/
+          # A tag build says which release it is, in the zip made below. Any
+          # other build keeps the source's version.lua (return nil), a
+          # development build.
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9A-Za-z.+_-]+$ ]]; then
+              echo "The tag $GITHUB_REF_NAME has characters the plugin's version cannot hold" >&2
+              exit 1
+            fi
+            printf -- '-- The release this plugin comes from, stamped by the release workflow.\nreturn "%s"\n' \
+              "$GITHUB_REF_NAME" > stage/koboreadwise.koplugin/version.lua
+          fi
+          (cd stage && zip -qr ../dist/koboreadwise.koplugin.zip koboreadwise.koplugin)
+          (cd dist && sha256sum koboreadwise.koplugin.zip > koboreadwise.koplugin.zip.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kobo-readwise-plugin
+          path: dist/
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/publish-release.sh
