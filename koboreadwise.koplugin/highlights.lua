@@ -351,15 +351,16 @@ end
 Whether `here` (as for plan) holds text of the owner's that Reader never
 took and never will: a changed note on a highlight Reader no longer has
 ("gone" in the record), or, when Reader no longer has the document itself
-(document_gone), any changed note and any highlight that was never sent.
+(document_gone), any changed note and any highlight that was never sent. A
+note on a linked highlight the record does not know may have changed.
 ]]
 function Highlights.stranded(known, here, document_gone)
     for _, item in ipairs(here or {}) do
         local entry = known and known[item.rw_id or ""]
         if item.rw_id == nil then
             if document_gone then return true end
-        elseif entry and (document_gone or entry.state == "gone")
-                and clean(item.note) ~= "" and clean(item.note) ~= clean(entry.note) then
+        elseif (document_gone or (entry and entry.state == "gone"))
+                and clean(item.note) ~= "" and clean(item.note) ~= clean(entry and entry.note) then
             return true
         end
     end

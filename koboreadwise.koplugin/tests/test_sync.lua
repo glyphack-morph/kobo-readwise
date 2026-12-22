@@ -999,6 +999,17 @@ T.case("deleted in Reader: a note changed on a synced highlight keeps the book",
     T.eq(item.note, "written on the train")
 end)
 
+T.case("deleted in Reader: a linked highlight the record does not know keeps the book for its note", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox", "first")
+    no_problems(e.sync())
+    e.store:get("d1").highlights = {}
+    item.note = "written on the train"
+    e.reader:drop("d1")
+    stays_as_normal_book(e, file)
+    T.eq(item.note, "written on the train")
+end)
+
 T.case("deleted in Reader: a document note not sent keeps the book, and the note stays readable", function()
     local e, file = synced_one()
     e.store:get("d1").edits = { note = "thoughts", tags = { "x" }, location = "archive" }
