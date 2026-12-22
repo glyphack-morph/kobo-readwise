@@ -381,7 +381,7 @@ local function fetch_highlights(run)
         end
     end
     for id, record in run.store:each() do
-        if record.file and not record.removed and record.highlights_fetched ~= true then
+        if record.file and not record.detached and record.highlights_fetched ~= true then
             cover(id, record.created_at)
         end
     end
@@ -504,7 +504,8 @@ local function link_keys(run, d, record, keys, rid)
 end
 
 -- The highlight actions of highlights.lua, carried out. d is the
--- document's run state: failed, rejected, touched.
+-- document's run state: failed, rejected, touched, and gone when Reader
+-- does not have the document any more.
 local ACT = {}
 
 function ACT.link(run, d, id, record, a)
@@ -518,6 +519,10 @@ function ACT.create(run, d, id, record, a)
         -- create_highlight applies Api.passage itself.
         return run.ctx.api:create_highlight{ parent_id = id, content = a.text, notes = a.note }
     end)
+    if r.kind == "gone" then
+        d.gone = true
+        return
+    end
     if not r.ok then
         record.rejected = record.rejected or {}
         for _, key in ipairs(a.keys) do
@@ -525,11 +530,7 @@ function ACT.create(run, d, id, record, a)
                 reason = quote(r.error or r.kind, Sync.REASON_CHARS) }
         end
         d.rejected = true
-        if r.kind == "gone" then
-            problem(run, record, "Reader no longer has this document, a highlight was not sent: " .. quote(a.text))
-        else
-            problem(run, record, "Reader could not find this passage: " .. quote(a.text))
-        end
+        problem(run, record, "Reader could not find this passage: " .. quote(a.text))
         return
     end
     run.report.sent.highlights = run.report.sent.highlights + 1
@@ -599,6 +600,34 @@ function ACT.forget(run, d, id, record, a)
     record.highlights[a.id] = nil
 end
 
+-- What Highlights.plan makes of one document, `there` being Reader's
+-- changed highlights (nil when none were fetched). A passage Reader
+-- refused before is not sent again.
+local function plan(record, state, there)
+    local out = {}
+    for _, a in ipairs(Highlights.plan{
+        known = record.highlights,
+        here = state and state.known and state.highlights or nil,
+        there = there,
+        lost = (state and state.known and not state.linked) or false,
+    }) do
+        if not (a.op == "create" and record.rejected and record.rejected[a.key]) then
+            out[#out + 1] = a
+        end
+    end
+    return out
+end
+
+-- The actions that bring something of the owner's to Reader.
+local SENDS = { link = true, create = true, send_note = true, delete_there = true }
+
+local function highlights_wait(record, state)
+    for _, a in ipairs(plan(record, state)) do
+        if SENDS[a.op] then return true end
+    end
+    return false
+end
+
 -- 3.2
 local function sync_highlights(run, d, id, record, state)
     local here = state and state.known and state.highlights or nil
@@ -613,16 +642,8 @@ local function sync_highlights(run, d, id, record, state)
         end
         if next(record.rejected) == nil then record.rejected = nil end
     end
-    local actions = Highlights.plan{
-        known = record.highlights,
-        here = here,
-        there = run.fetched[id],
-        lost = (state and state.known and not state.linked) or false,
-    }
-    for _, a in ipairs(actions) do
-        if not (a.op == "create" and record.rejected and record.rejected[a.key]) then
-            ACT[a.op](run, d, id, record, a)
-        end
+    for _, a in ipairs(plan(record, state, run.fetched[id])) do
+        ACT[a.op](run, d, id, record, a)
     end
 end
 
@@ -770,8 +791,7 @@ local function send_update(run, d, id, record, update)
         if r.ok then
             for _, part in ipairs(parts) do part.done() end
         elseif r.kind == "gone" then
-            problem(run, record, "Deleted in Reader")
-            run.moved[id] = true
+            d.gone = true
         end
         return r
     end
@@ -831,7 +851,18 @@ local function sync_document(run, id, record)
     if open then
         run.open_file = record.file
     end
-    sync_highlights(run, d, id, record, state)
+    -- Reader's own copy of the document, for merging the edits. One that
+    -- is not in the inbox is asked for only when something waits for it; an
+    -- empty answer means that Reader no longer has it.
+    local copy = doc
+    if not doc and (record.edits or record.rejected or highlights_wait(record, state)) then
+        local r = request(run, "documents", function() return ctx.api:list{ id = id } end)
+        copy = r.ok and r.results[1] or nil
+        d.gone = r.kind == "gone" or (r.ok and copy == nil)
+    end
+    if not d.gone then
+        sync_highlights(run, d, id, record, state)
+    end
     if open then
         local placed = place(ctx, record)
         run.report.placed = run.report.placed + placed.placed
@@ -842,13 +873,24 @@ local function sync_document(run, id, record)
         ctx.kodoc.save(ctx.ui, record.file)
     end
     run.open_file = nil
-    local update = {}
-    sync_position(run, record, doc, state, update)
-    sync_edits(run, record, doc, update)
-    sync_location(run, id, record, state, update)
-    send_update(run, d, id, record, update)
-    if next(record.edits) == nil then
-        record.edits = nil
+    if not d.gone then
+        local update = {}
+        sync_position(run, record, doc, state, update)
+        sync_edits(run, record, copy, update)
+        sync_location(run, id, record, state, update)
+        send_update(run, d, id, record, update)
+        if next(record.edits) == nil then
+            record.edits = nil
+        end
+    end
+    local note = d.gone and record.edits and record.edits.note
+    if trim(note) ~= "" or Highlights.stranded(record.highlights, state and state.highlights, d.gone) then
+        run.stranded[id] = true
+    elseif d.gone then
+        problem(run, record, "Deleted in Reader")
+    end
+    if d.gone then
+        run.moved[id] = true
     end
     if not d.failed and not d.rejected and record.rejected == nil then
         run.confirmed[id] = true
@@ -858,7 +900,11 @@ end
 local function sync_documents(run)
     local ids = {}
     for id, record in run.store:each() do
-        if record.file and not record.removed then ids[#ids + 1] = id end
+        if record.detached then
+            if run.ctx.fs.mode(record.file) == nil then run.store:forget(id) end
+        elseif record.file and not record.removed then
+            ids[#ids + 1] = id
+        end
     end
     for i, id in ipairs(ids) do
         check_cancel(run, "documents")
@@ -959,13 +1005,28 @@ local function download(run)
     end
 end
 
+-- The document left the inbox, but the device holds text of the owner's
+-- that Reader never took and never will (Highlights.stranded, or a note on
+-- the document): from now on it is a normal book of the owner's. The
+-- record stays for its note, and so that it is not taken for a new one.
+local function detach(run, record)
+    problem(run, record, "It left Reader's Inbox, but holds text of yours that Reader never took."
+        .. " The book stays on the device as a normal book and is not synced any more."
+        .. " Delete the file when you are done with it.")
+    record.detached = true
+    record.note = record.edits and record.edits.note or record.note
+    record.edits, record.highlights, record.rejected, record.remote_progress = nil, nil, nil, nil
+end
+
 -- Step 5: only reached when the whole inbox was read and nothing stopped.
 local function remove_left(run)
     local ctx = run.ctx
     for id, record in run.store:each() do
-        if not run.inbox[id] or run.moved[id] then
+        if not record.detached and (not run.inbox[id] or run.moved[id]) then
             if not record.file then
                 run.store:forget(id)
+            elseif run.stranded[id] then
+                detach(run, record)
             elseif ctx.kodoc.is_open(ctx.ui, record.file) then
                 problem(run, record, "Kept on the device, it is open. It leaves after it is closed and you sync again.")
             elseif record.rejected then
@@ -1019,7 +1080,7 @@ function Sync.run(ctx)
     local run = {
         ctx = ctx, store = ctx.store, report = new_report(),
         inbox = {}, order = {}, to_download = {},
-        fetched = {}, fetch_for = {}, confirmed = {}, moved = {}, saved = {},
+        fetched = {}, fetch_for = {}, confirmed = {}, moved = {}, saved = {}, stranded = {},
     }
     local ok, err = pcall(function()
         send_links(run)

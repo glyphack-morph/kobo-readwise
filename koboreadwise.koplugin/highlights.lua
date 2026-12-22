@@ -348,6 +348,25 @@ function Highlights.plan(args)
 end
 
 --[[
+Whether `here` (as for plan) holds text of the owner's that Reader never
+took and never will: a changed note on a highlight Reader no longer has
+("gone" in the record), or, when Reader no longer has the document itself
+(document_gone), any changed note and any highlight that was never sent.
+]]
+function Highlights.stranded(known, here, document_gone)
+    for _, item in ipairs(here or {}) do
+        local entry = known and known[item.rw_id or ""]
+        if item.rw_id == nil then
+            if document_gone then return true end
+        elseif entry and (document_gone or entry.state == "gone")
+                and clean(item.note) ~= "" and clean(item.note) ~= clean(entry.note) then
+            return true
+        end
+    end
+    return false
+end
+
+--[[
 The record to store after a create was answered.
   entry   the record's entry for answer.id before the create, or nil
   sent    { text, note } as sent

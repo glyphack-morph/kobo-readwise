@@ -317,10 +317,21 @@ function Menu.edit_note(plugin)
 end
 
 -- The entries for the open document, none when it is not one of the
--- library's.
+-- library's. One that is no longer synced (record.detached) only has its
+-- note.
 function Menu.document_items(plugin)
-    if not Menu.open_record(plugin) then
+    local open = Menu.open_record(plugin)
+    if not open then
         return {}
+    end
+    local note_item = {
+        text = _("Note"),
+        keep_menu_open = true,
+        callback = function() Menu.edit_note(plugin) end,
+    }
+    if open.detached then
+        note_item.separator = true
+        return { note_item }
     end
     local function location_item(text, value)
         local function chosen()
@@ -352,11 +363,7 @@ function Menu.document_items(plugin)
             end,
             sub_item_table_func = function() return Menu.tags_menu(plugin) end,
         },
-        {
-            text = _("Note"),
-            keep_menu_open = true,
-            callback = function() Menu.edit_note(plugin) end,
-        },
+        note_item,
         location_item(_("Archive at the next sync"), "archive"),
         later,
     }

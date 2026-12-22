@@ -449,3 +449,11 @@ T.case("Save to Readwise: only links to the web", function()
     T.same(assert(SyncUI.store(p)):links(), {})
     T.eq(Menu.is_web_link("HTTPS://Example.org/A"), true)
 end)
+
+T.case("a book that is no longer synced only offers its note", function()
+    local p = reading{ detached = true, note = "thoughts" }
+    local items = Menu.document_items(p)
+    T.same(texts(items), { "Note" })
+    items[1].callback()
+    T.eq(top().typed, "thoughts")
+end)

@@ -57,6 +57,7 @@ Everything is under the tools tab (the wrench) > Readwise, the first entry there
 - **With a document open** the menu also has **Tags** (tick the ones you want, or New tag), **Note** (the document note), **Archive at the next sync** and **Move to Later at the next sync**. They work offline and are sent at the next Sync.
 - **Links**: tap a link in a book. KOReader's link dialog has **Save to Readwise** (in any book, not only the Readwise ones). The link waits on the Kobo, so this works without Wi-Fi, and the next Sync saves it to your Reader Inbox like any other saved page; once Reader has fetched the page, it comes down to the Kobo with the rest of the Inbox (in that same Sync or the one after). While links wait, the menu shows "Links to save at the next Sync" with their number; tap it to see them.
 - **Finished**: mark the book as finished in KOReader (the end of book dialog, or Book status). At the next Sync it is archived in Reader and leaves the Kobo. A document you archive, move or delete in Reader leaves the Kobo at the next Sync as well. The document that is open during a Sync stays until the Sync after it was closed.
+- **Deleted in Reader while you had something new on the Kobo**: when a note or highlight you made has not reached Reader and the document is deleted there, the book stays on the Kobo as a normal book, with everything in it. The report says so once. It is not synced any more; its document note stays under Readwise > Note, and it is gone when you delete the file.
 - **Highlights not placed** lists what needs a look: a highlight from Reader whose text could not be found in the book, or one made on the Kobo that Reader refused. While Reader refuses a highlight in a document, that file is kept on the Kobo so the highlight is not lost.
 - **Settings > Types to download** switches kinds of documents off (videos are off).
 
@@ -76,6 +77,7 @@ One rule decides each thing, in one place.
 6. Every network step can fail and be repeated. Creating a highlight is safe to repeat (Reader answers with the existing one).
 7. The document that is open is never removed. It leaves at the first sync after it was closed.
 8. A failure that concerns one thing (Reader refuses one highlight or one field with a 4xx answer, one document has no text, a fault in the plugin's own code for one document) is noted and the sync goes on. A failure of the connection, the token or Reader as a whole (5xx) stops the sync where it is; what was done is saved, the rest happens at the next Sync.
+9. Text the owner wrote is never removed with a file unless Reader has it. When Reader no longer has a document, or a highlight whose note was changed on the device, and that text was never taken, the book becomes a normal book of the owner's as soon as the document has left the Inbox: said once in the report, never synced or removed again (`detached`). With nothing of the owner's waiting the file leaves like any other.
 
 ### Which documents
 
@@ -111,6 +113,9 @@ highlights_fetched  true once Reader's existing highlights of this document were
 skipped          why the document has no file ("no_content": Reader has no text for it);
                  tried again once Reader changed the document (its updated_at, kept here)
 removed          true when the owner deleted the file on the device: not downloaded again
+detached         true when the document left the Inbox while the device held text of the owner's
+                 that Reader never took: a normal book now, never synced or removed (rule 9).
+                 The record keeps its note and goes when the owner deletes the file
 ```
 
 The link between a KOReader highlight and a Reader highlight is the field `rw_id` on the KOReader annotation item itself (KOReader keeps unknown fields). The record's `highlights` holds the last agreed note, for the three way comparison.
@@ -147,7 +152,7 @@ Every module takes what it needs from outside as arguments, so tests pass fakes.
 1. **List the inbox.** `location=new`, all pages, without text. A failure stops the sync (nothing else is safe to decide without it).
 2. **Fetch Reader's changed highlights.** `category=highlight`, `updatedAfter` = the earlier of the cursor and the `created_at` of the oldest document whose highlights were never asked for (a new download, or the first sync). Grouped by `parent_id`; highlights of documents that are neither on the device nor about to be downloaded are ignored. The cursor becomes the newest `updated_at` seen, never moves back, and moves only at the end of a sync in which every document was handled, so a sync that stops early fetches the same highlights again.
 3. **Each document on the device**, one after the other, the store saved after each:
-   1. Read KOReader's side (`Kodoc.read`). A file that is gone was deleted by hand: the record is marked `removed`.
+   1. Read KOReader's side (`Kodoc.read`). A file that is gone was deleted by hand: the record is marked `removed`. A document that is not in the inbox is asked for (`id=`) when something of the owner's waits for it: Reader's copy is what its edits are merged with, and an empty answer means it was deleted in Reader, so nothing is sent and rule 9 decides about the file. (A refused highlight is no proof either way: Reader may answer 400 as well as 404 for a document it no longer has.)
    2. Highlights: `Highlights.plan{ known, here, there, lost }` and its actions carried out in order: link, create in Reader, send, take or merge a note, delete in Reader, import as pending, forget. A highlight Reader refuses goes to `rejected`; one Reader no longer has (404) becomes `gone`.
    3. When the book is open, pending highlights are placed now (`Placement.find`, `Kodoc.add`); otherwise when it is next opened. A passage the book has several times, a single word above all, goes on the whole word (not the same letters inside a longer word) nearest to Reader's offset, counted in characters of the article; places in the title block do not count.
    4. Position (`Position.decide`): send, or take. A taken position is jumped to at once in the open book, else kept as `remote_progress` for the next open (also for a book never opened here). No position is sent for a PDF.
@@ -155,7 +160,7 @@ Every module takes what it needs from outside as arguments, so tests pass fakes.
    6. Finished on the device, or Archive or Move to Later chosen: when everything above went through, the document is moved in Reader.
    One `PATCH` carries position, tags, note and location together. When Reader refuses it, each field is sent alone, so one refused field does not hold the others back; the move goes last and only when tags and note went through.
 4. **Download** the documents in the inbox that have no record, of a type not switched off: one request for the text, then `Epub.build`. A position Reader already has is kept as `remote_progress`, and the highlights Reader already has for it (from step 2) are stored as pending. A document Reader has no text for is recorded as `skipped` and asked for again once Reader changed it.
-5. **Remove** from the device the documents that are no longer in the inbox (archived, moved or deleted in Reader, or moved in step 3), under rules 1, 2 and 7, with `Kodoc.remove_file`, which refuses a file that still holds a highlight Reader does not have.
+5. **Remove** from the device the documents that are no longer in the inbox (archived, moved or deleted in Reader, or moved in step 3), under rules 1, 2, 7 and 9, with `Kodoc.remove_file`, which refuses a file that still holds a highlight Reader does not have.
 
 Cancel is asked between requests; what was done stays done.
 

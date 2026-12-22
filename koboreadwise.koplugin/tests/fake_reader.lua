@@ -6,6 +6,7 @@ result shapes and failure kinds. For the sync tests.
   local reader = FakeReader.new()
   reader:add_doc{ id = "d1", title = "A", html = "<p>Some text.</p>" }
   reader:add_highlight("d1", "Some text.", "a note")   -- returns its id
+  reader:drop("d1")   -- deleted in Reader's own app, with its highlights
   reader:fail("update", 2, "status")   -- the 2nd update from now fails
   reader.calls                          -- { { method, args }, ... }
 
@@ -90,6 +91,12 @@ function FakeReader:edit(id, fields)
         d[k] = v
     end
     d.updated_at = self:tick()
+end
+
+-- The owner deletes a document in Reader: its highlights go with it.
+function FakeReader:drop(id)
+    for _, h in ipairs(self:highlights_of(id)) do self.docs[h.id] = nil end
+    self.docs[id] = nil
 end
 
 function FakeReader:fail(method, nth, kind, err)

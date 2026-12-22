@@ -26,6 +26,7 @@ bench/run.sh bench/scenarios/kodoc.lua         # Kodoc: highlights, notes, posit
 bench/run.sh bench/scenarios/placement.lua     # Reader's highlights found and drawn; the stored text sent back
 bench/run.sh bench/scenarios/sync.lua          # Sync end to end through the real menu, six syncs (about 20 s)
 bench/run.sh bench/scenarios/sync_trouble.lua  # Reader fails, wrong token, a pause, a failure midway, Stop, the gesture action
+bench/run.sh bench/scenarios/deleted.lua       # documents deleted in Reader: text Reader never took keeps the book as a normal one
 bench/run.sh bench/scenarios/words.lua         # single words and a real account's shapes: the right one of a word's places, both ways
 bench/run.sh bench/scenarios/links.lua         # a tapped link: Save to Readwise in KOReader's link dialog, it waits offline, Sync sends it and its page comes down
 bench/run.sh bench/scenarios/update.lua        # Update against the real GitHub releases (needs the network)

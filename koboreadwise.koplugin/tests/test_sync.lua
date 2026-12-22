@@ -949,3 +949,161 @@ T.case("when Reader cannot be reached the links keep waiting", function()
     T.eq(r.sent.links, 1)
     T.same(e.reader:calls_of("save_url"), { "https://example.org/a", "https://example.org/b", "https://example.org/b" })
 end)
+
+-- A document deleted in Reader while the device holds something new.
+local STAYS = "One: It left Reader's Inbox, but holds text of yours that Reader never took."
+    .. " The book stays on the device as a normal book and is not synced any more. Delete the file when you are done with it."
+
+-- The book stays with the owner's text, said once, and no later sync
+-- touches it; the record goes with the file.
+local function stays_as_normal_book(e, file)
+    local r = e.sync()
+    T.truthy(r.ok)
+    T.eq(r.removed, 0)
+    T.eq(texts(r), STAYS)
+    T.truthy(e.dev.files[file], "the file is there")
+    local calls = #e.reader.calls
+    r = e.sync()
+    no_problems(r)
+    T.eq(r.removed, 0)
+    T.truthy(e.dev.files[file], "and stays")
+    T.eq(#e.reader.calls, calls + 2, "nothing about it is asked of Reader, only the two lists")
+    e.dev.books[file].finished = true
+    e.dev:highlight(file, "lazy dog")
+    no_problems(e.sync())
+    T.eq(#e.reader.calls, calls + 4, "not even once finished")
+    T.truthy(e.dev.files[file])
+    e.dev.files[file] = nil
+    no_problems(e.sync())
+    T.eq(e.store:get("d1"), nil, "forgotten once the owner deleted the file")
+end
+
+T.case("deleted in Reader: a note changed on a synced highlight keeps the book", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox", "first")
+    no_problems(e.sync())
+    item.note = "written on the train"
+    e.reader:drop("d1")
+    stays_as_normal_book(e, file)
+    T.eq(item.note, "written on the train")
+end)
+
+T.case("deleted in Reader: a document note not sent keeps the book, and the note stays readable", function()
+    local e, file = synced_one()
+    e.store:get("d1").edits = { note = "thoughts", tags = { "x" }, location = "archive" }
+    e.reader:drop("d1")
+    local check = e.store:get("d1")
+    stays_as_normal_book(e, file)
+    T.eq(check.note, "thoughts")
+    T.eq(check.edits, nil, "nothing waits for Reader")
+end)
+
+T.case("deleted in Reader: a new highlight keeps the book, and is not listed as refused", function()
+    local e, file = synced_one()
+    e.dev:highlight(file, "quick brown fox")
+    e.reader:drop("d1")
+    local record = e.store:get("d1")
+    stays_as_normal_book(e, file)
+    T.eq(record.rejected, nil)
+end)
+
+T.case("deleted in Reader while the book is open: it is a normal book at once", function()
+    local e, file = synced_one()
+    e.dev:highlight(file, "quick brown fox")
+    e.dev:open(file)
+    e.reader:drop("d1")
+    T.eq(texts(e.sync()), STAYS)
+    e.dev:close()
+    no_problems(e.sync())
+    T.truthy(e.dev.files[file])
+end)
+
+T.case("deleted in Reader with nothing of the owner's waiting: the file leaves", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox", "first")
+    no_problems(e.sync())
+    -- A position, a tag and a note that was cleared are no text.
+    e.dev.books[file].page = 40
+    e.store:get("d1").edits = { tags = { "x" } }
+    item.note = nil
+    e.reader:drop("d1")
+    local r = e.sync()
+    T.eq(texts(r), "One: Deleted in Reader")
+    T.eq(r.removed, 1)
+    T.eq(e.dev.files[file], nil)
+    T.eq(e.store:get("d1"), nil)
+end)
+
+T.case("only archived in Reader: what waits is sent and the file leaves", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox", "first")
+    no_problems(e.sync())
+    item.note = "second"
+    e.dev:highlight(file, "lazy dog")
+    e.store:get("d1").edits = { note = "thoughts" }
+    e.reader:edit("d1", { location = "archive" })
+    local r = e.sync()
+    no_problems(r)
+    T.eq(e.reader.docs[item.rw_id].notes, "second")
+    T.eq(e.reader.docs.d1.notes, "thoughts")
+    T.eq(#e.reader:highlights_of("d1"), 2)
+    T.eq(r.removed, 1)
+end)
+
+T.case("archived in Reader with the note and tags changed on both sides: merged before the file leaves", function()
+    local e = synced_one()
+    e.store:get("d1").edits = { note = "from the Kobo", tags = { "kobo" } }
+    e.reader:edit("d1", { location = "archive", notes = "from Reader", tags = { "reader" } })
+    local r = e.sync()
+    no_problems(r)
+    T.eq(e.reader.docs.d1.notes, "On the Kobo:\nfrom the Kobo\n\nIn Reader:\nfrom Reader")
+    T.same(Sync.tag_names(e.reader.docs.d1.tags), { "kobo", "reader" })
+    T.eq(r.removed, 1)
+end)
+
+T.case("deleted in Reader after it refused a highlight: that highlight keeps the book too", function()
+    local e, file = synced_one()
+    e.dev:highlight(file, "words Reader does not have")
+    e.sync()
+    e.reader:drop("d1")
+    stays_as_normal_book(e, file)
+end)
+
+T.case("a request about a document that Reader refuses is no proof that it was deleted", function()
+    local e, file = synced_one()
+    e.store:get("d1").edits = { note = "thoughts" }
+    e.reader:edit("d1", { location = "archive" })
+    e.reader:fail("list", 3, "rejected", "bad id")
+    local r = e.sync()
+    no_problems(r)
+    T.eq(e.reader.docs.d1.notes, "thoughts")
+    T.eq(e.dev.files[file], nil)
+end)
+
+T.case("only the highlight deleted in Reader: its changed note keeps the book when the document leaves", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox", "first")
+    no_problems(e.sync())
+    item.note = "second"
+    e.reader.docs[item.rw_id] = nil
+    no_problems(e.sync())
+    T.eq(e.store:get("d1").highlights[item.rw_id].state, "gone")
+    T.eq(e.store:get("d1").detached, nil, "the document is still in the Inbox: it syncs on")
+    e.reader:edit("d1", { location = "archive" })
+    stays_as_normal_book(e, file)
+end)
+
+T.case("deleted in Reader, and the sync stops right after: the next one keeps the book all the same", function()
+    local e, file = synced_one()
+    e.reader:add_doc{ id = "d2", title = "Two" }
+    no_problems(e.sync())
+    e.dev:highlight(file, "quick brown fox")
+    e.store:get("d1").edits = { note = "thoughts" }
+    e.reader:drop("d1")
+    e.store:get("d2").edits = { note = "x" }
+    e.reader:fail("update", 1, "status", "HTTP 502")
+    T.eq(e.sync().ok, false)
+    T.truthy(e.dev.files[file])
+    T.eq(e.store:get("d1").edits.note, "thoughts")
+    stays_as_normal_book(e, file)
+end)
