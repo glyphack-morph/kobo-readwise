@@ -381,6 +381,36 @@ local function list_inbox(run)
     end
 end
 
+--[[
+A book kept as a normal one (detach) whose document is in the inbox is
+synced again: the owner moved it back, or v0.3.0 took one 404 for a deleted
+document. What was agreed with Reader is not known any more, so
+everything is compared from nothing, which keeps the text of both sides:
+all of Reader's highlights are fetched again, those linked on the device
+count as gone from Reader until that fetch shows them, and the note on the
+document is an edit.
+]]
+local function attach_again(run)
+    local ctx = run.ctx
+    for id, record in run.store:each() do
+        if record.detached and run.inbox[id] and ctx.fs.mode(record.file) ~= nil then
+            local state = ctx.kodoc.read(ctx.ui, record.file)
+            if state.ok then
+                record.detached, record.highlights_fetched, record.highlights = nil, nil, {}
+                for _, h in ipairs(state.highlights) do
+                    if h.rw_id ~= nil then
+                        record.highlights[h.rw_id] = { text = h.text, note = "", state = "gone" }
+                    end
+                end
+                if trim(record.note) ~= "" then
+                    record.edits, record.note = { note = record.note }, ""
+                end
+                problem(run, record, "It is in Reader's Inbox, so it is synced again.")
+            end
+        end
+    end
+end
+
 -- Step 2. Sets run.fetched (Reader highlights by parent id), run.fetch_for
 -- (the documents this fetch covers) and run.new_cursor.
 local function fetch_highlights(run)
@@ -522,8 +552,10 @@ local function link_keys(run, d, record, keys, rid)
 end
 
 -- The highlight actions of highlights.lua, carried out. d is the
--- document's run state: failed, rejected, touched, and gone when Reader
--- does not have the document any more.
+-- document's run state: failed, rejected, touched, there when this sync has
+-- seen the document in Reader, and gone when Reader does not have it any
+-- more. A 404 for something in a document that is there says nothing about
+-- the document: that thing waits for the next sync.
 local ACT = {}
 
 function ACT.link(run, d, id, record, a)
@@ -538,7 +570,13 @@ function ACT.create(run, d, id, record, a)
         return run.ctx.api:create_highlight{ parent_id = id, content = a.text, notes = a.note }
     end)
     if r.kind == "gone" then
-        d.gone = true
+        if d.there then
+            problem(run, record, "Reader did not take a highlight, although it has the document. It is tried again: "
+                .. quote(a.text))
+            d.failed = true
+        else
+            d.gone = true
+        end
         return
     end
     if not r.ok then
@@ -808,7 +846,7 @@ local function send_update(run, d, id, record, update)
         local r = request(run, "documents", function() return run.ctx.api:update(id, fields) end)
         if r.ok then
             for _, part in ipairs(parts) do part.done() end
-        elseif r.kind == "gone" then
+        elseif r.kind == "gone" and not d.there then
             d.gone = true
         end
         return r
@@ -823,7 +861,7 @@ local function send_update(run, d, id, record, update)
         return
     end
     local r = patch(parts)
-    if r.ok or r.kind == "gone" then
+    if r.ok or d.gone then
         return
     end
     for _, part in ipairs(parts) do
@@ -832,7 +870,7 @@ local function send_update(run, d, id, record, update)
         end
         if #parts > 1 then
             r = patch({ part })
-            if r.kind == "gone" then
+            if d.gone then
                 return
             end
         end
@@ -878,6 +916,7 @@ local function sync_document(run, id, record)
         copy = r.ok and r.results[1] or nil
         d.gone = r.kind == "gone" or (r.ok and copy == nil)
     end
+    d.there = copy ~= nil
     if not d.gone then
         sync_highlights(run, d, id, record, state)
     end
@@ -1128,6 +1167,7 @@ end
 local function everything(run)
     send_links(run)
     list_inbox(run)
+    attach_again(run)
     fetch_highlights(run)
     sync_documents(run)
     download(run)

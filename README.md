@@ -81,7 +81,7 @@ One rule decides each thing, in one place.
 6. Every network step can fail and be repeated. Creating a highlight is safe to repeat (Reader answers with the existing one).
 7. The document that is open is never removed. It leaves at the first sync after it was closed.
 8. A failure that concerns one thing (Reader refuses one highlight or one field with a 4xx answer, one document has no text, a fault in the plugin's own code for one document) is noted and the sync goes on. A failure of the connection, the token or Reader as a whole (5xx) stops the sync where it is; what was done is saved, the rest happens at the next Sync.
-9. Text the owner wrote is never removed with a file unless Reader has it. When Reader no longer has a document, or a highlight whose note was changed on the device, and that text was never taken, the book becomes a normal book of the owner's as soon as the document has left the Inbox: said once in the report, never synced or removed again (`detached`). With nothing of the owner's waiting the file leaves like any other.
+9. Text the owner wrote is never removed with a file unless Reader has it. When Reader no longer has a document, or a highlight whose note was changed on the device, and that text was never taken, the book becomes a normal book of the owner's as soon as the document has left the Inbox: said once in the report, never synced or removed again (`detached`), unless the document is in the Inbox again: then it is synced again, compared from nothing so that the text of both sides is kept. A 404 for one highlight or edit is no proof that the document is gone when the same sync saw it in Reader; that change waits for the next sync. With nothing of the owner's waiting the file leaves like any other.
 
 ### Which documents
 
@@ -118,7 +118,8 @@ skipped          why the document has no file ("no_content": Reader has no text 
                  tried again once Reader changed the document (its updated_at, kept here)
 removed          true when the owner deleted the file on the device: not downloaded again
 detached         true when the document left the Inbox while the device held text of the owner's
-                 that Reader never took: a normal book now, never synced or removed (rule 9).
+                 that Reader never took: a normal book now, never synced or removed (rule 9)
+                 while the document is not in the Inbox.
                  The record keeps its note and goes when the owner deletes the file
 ```
 

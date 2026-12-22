@@ -1226,3 +1226,75 @@ T.case("one document: a failure or a deleted document leaves everything waiting 
     T.eq(e.store:get("d1").edits.note, "thoughts")
     stays_as_normal_book(e, file)
 end)
+
+-- Reader answers 404 for something in a document it has.
+T.case("a 404 while Reader has the document: the highlight waits, the next sync sends it", function()
+    for _, only in ipairs({ false, true }) do
+        local e, file = synced_one()
+        local item = e.dev:highlight(file, "quick brown fox", "mine")
+        e.store:get("d1").edits = { location = "archive" }
+        e.reader:fail("create_highlight", 1, "gone")
+        local r = only and send(e, "d1") or e.sync()
+        T.truthy(r.ok)
+        T.eq(e.store:get("d1").detached, nil)
+        T.eq(e.store:get("d1").rejected, nil)
+        T.eq(e.reader.docs.d1.location, "new", "not moved without its highlight")
+        T.truthy(texts(r):find("One: Reader did not take a highlight, although it has the document", 1, true), texts(r))
+        T.truthy(Sync.waiting(e.ctx, "d1"))
+        r = e.sync()
+        no_problems(r)
+        T.eq(r.sent.highlights, 1)
+        T.truthy(item.rw_id)
+        T.eq(r.removed, 1)
+    end
+end)
+
+T.case("a 404 for the update while Reader has the document: the edits wait", function()
+    local e, file = synced_one()
+    e.store:get("d1").edits = { note = "thoughts", tags = { "x" } }
+    for i = 1, 3 do e.reader:fail("update", i, "gone") end
+    local r = e.sync()
+    T.truthy(r.ok)
+    T.eq(e.store:get("d1").detached, nil)
+    T.truthy(e.dev.files[file])
+    T.same(e.store:get("d1").edits, { note = "thoughts", tags = { "x" } })
+    no_problems(e.sync())
+    T.eq(e.reader.docs.d1.notes, "thoughts")
+end)
+
+T.case("a book kept as a normal one is synced again once its document is in the Inbox, and loses nothing", function()
+    local e, file = synced_one()
+    local same = e.dev:highlight(file, "The quick", "same")
+    local changed = e.dev:highlight(file, "brown fox", "first")
+    local dropped = e.dev:highlight(file, "jumps over", "gone there")
+    no_problems(e.sync())
+    -- As v0.3.0 left it after one 404 for a new highlight.
+    local new = e.dev:highlight(file, "lazy dog", "new")
+    changed.note = "changed here"
+    e.reader:edit(changed.rw_id, { notes = "changed there" })
+    e.reader:edit("d1", { notes = "Reader's note" })
+    e.reader.docs[dropped.rw_id] = nil
+    dropped.note = "changed after"
+    local record = e.store:get("d1")
+    record.detached, record.note, record.highlights = true, "the Kobo's note", nil
+    local r = e.sync()
+    T.truthy(r.ok)
+    T.eq(texts(r), "One: It is in Reader's Inbox, so it is synced again.")
+    T.eq(record.detached, nil)
+    T.truthy(new.rw_id)
+    T.eq(e.reader.docs[new.rw_id].notes, "new")
+    T.eq(same.note, "same")
+    for _, note in ipairs({ changed.note, e.reader.docs[changed.rw_id].notes }) do
+        T.truthy(note:find("changed here", 1, true) and note:find("changed there", 1, true), note)
+    end
+    local note = e.reader.docs.d1.notes
+    T.truthy(note:find("the Kobo's note", 1, true) and note:find("Reader's note", 1, true), note)
+    no_problems(e.sync())
+    -- Archived: the note Reader never took still keeps the file.
+    e.reader:edit("d1", { location = "archive" })
+    r = e.sync()
+    T.eq(r.removed, 0)
+    T.truthy(e.dev.files[file])
+    T.eq(e.store:get("d1").detached, true)
+    T.eq(dropped.note, "changed after")
+end)
