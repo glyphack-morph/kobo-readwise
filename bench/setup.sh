@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Prepares the bench: the KOReader Linux build in bench/koreader/ and a
-# throwaway CA plus a "localhost" server certificate in bench/work/tls/.
+# Prepares the bench: the KOReader Linux build in bench/koreader/, a
+# throwaway CA plus a "localhost" server certificate in bench/work/tls/, and
+# the other plugin the sleep scenario loads in bench/work/also/.
 # Idempotent: what is already there is kept. Needs gh or curl, tar, xz,
 # openssl. Installs nothing outside bench/.
 #
@@ -82,5 +83,20 @@ if [ ! -s "$TLS/ca.pem" ] || [ ! -s "$TLS/server.pem" ]; then
     )
 else
     echo "setup: TLS files already in $TLS"
+fi
+# 4. The dashboard plugin, which also works at sleep, as it was at DOTFILES.
+DOTFILES="dbc6b7c02678471b61a7380a990e6b27bab374f7"
+ALSO="$WORK/also/ereader-dashboard.koplugin"
+if [ "$(cat "$ALSO/.commit" 2>/dev/null)" = "$DOTFILES" ]; then
+    echo "setup: ereader-dashboard already in $ALSO"
+else
+    echo "setup: downloading ereader-dashboard"
+    rm -rf "$ALSO"
+    mkdir -p "$ALSO"
+    for file in _meta.lua main.lua dashboard_picture.lua dutch_verbs.lua; do
+        curl -fsSL --retry 3 -o "$ALSO/$file" \
+            "https://raw.githubusercontent.com/Glyphack/dotfiles/$DOTFILES/kobo/ereader-dashboard.koplugin/$file"
+    done
+    echo "$DOTFILES" > "$ALSO/.commit"
 fi
 echo "setup: done. CA for the plugin: $TLS/ca.pem"

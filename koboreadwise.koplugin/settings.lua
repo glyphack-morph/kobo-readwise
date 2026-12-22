@@ -6,6 +6,9 @@ with one table of defaults and one check per setting:
   folder           where the EPUBs go; default a "Readwise" folder under
                    KOReader's home folder
   skip             the set of Reader categories not downloaded
+  sleep_sync       whether a sync runs when the device goes to sleep
+  last_sync        no choice, but kept here: how the last whole sync went
+                   (sync_ui.lua, SyncUI.remember)
   api_base, cafile only the bench sets these, to reach a stand-in server
 
 Settings:get reads a stored value its check refuses (edited by hand, or
@@ -36,6 +39,8 @@ Settings.TOKEN_FILE = "readwise-token.txt"
 Settings.DEFAULTS = {
     token = "",
     skip = { video = true },
+    sleep_sync = true,
+    last_sync = {},
     api_base = Api.BASE,
     cafile = nil,
 }
@@ -83,6 +88,18 @@ Settings.CHECKS = {
             end
         end
         return set
+    end,
+    sleep_sync = function(v)
+        if type(v) ~= "boolean" then
+            return nil, "not on or off"
+        end
+        return v
+    end,
+    last_sync = function(v)
+        if type(v) ~= "table" then
+            return nil, "not a record of a sync"
+        end
+        return v
     end,
     api_base = function(v)
         local host, why = Api.parse_base(v)
@@ -136,9 +153,9 @@ function Settings:get(key)
         v = check(v)
     end
     if v == nil then
-        return copy(self.defaults[key])
+        v = self.defaults[key]
     end
-    return v
+    return copy(v)
 end
 
 -- Stores a setting; nil goes back to the default. Returns true, or nil and

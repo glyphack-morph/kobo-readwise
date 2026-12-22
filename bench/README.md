@@ -8,7 +8,7 @@ Runs `koboreadwise.koplugin` inside the real KOReader Linux build (v2026.07.1), 
 bench/setup.sh
 ```
 
-Downloads `koreader-linux-<arm64|x86_64>-v2026.07.1.tar.xz` from the KOReader releases (gh, else curl) into `bench/koreader/`, checks its shared libraries and creates a throwaway CA plus a certificate for `localhost` in `bench/work/tls/` (`ca.pem` is the CA the plugin is pointed at). Idempotent. `KOREADER_TARBALL=path bench/setup.sh` uses a tarball you already have. Everything stays under `bench/`; `bench/koreader/` and `bench/work/` are git-ignored.
+Downloads `koreader-linux-<arm64|x86_64>-v2026.07.1.tar.xz` from the KOReader releases (gh, else curl) into `bench/koreader/`, checks its shared libraries and creates a throwaway CA plus a certificate for `localhost` in `bench/work/tls/` (`ca.pem` is the CA the plugin is pointed at). It also downloads the ereader-dashboard plugin, at a fixed commit of github.com/Glyphack/dotfiles, into `bench/work/also/`: it works at sleep too, so the sleep scenario loads it next to this one. Idempotent. `KOREADER_TARBALL=path bench/setup.sh` uses a tarball you already have. Everything stays under `bench/`; `bench/koreader/` and `bench/work/` are git-ignored.
 
 Requirements, as found on this machine (Linux aarch64): nothing to install. The build ships its own libraries, SDL3 included (`lib/koreader/libs/libSDL3.so.0`). `run.sh` uses SDL's `offscreen` video driver, which needs no X server at all; `--x11` uses the X server on `$DISPLAY` (default `:99`) instead, which needs the X libraries SDL opens at run time (libX11, libXext, libXrandr, libXi, libXcursor, libXfixes, libxkbcommon; all present here). Screenshots come from KOReader's own frame buffer, so they work with either driver.
 
@@ -28,6 +28,7 @@ bench/run.sh bench/scenarios/sync.lua          # Sync end to end through the rea
 bench/run.sh bench/scenarios/sync_trouble.lua  # Reader fails, wrong token, a pause, a failure midway, Stop, the gesture action
 bench/run.sh bench/scenarios/deleted.lua       # documents deleted in Reader: text Reader never took keeps the book as a normal one
 bench/run.sh bench/scenarios/names.lua         # file names: title From author, Persian, no author; a file already there keeps its name
+bench/run.sh bench/scenarios/sleep.lua         # the sync before sleep, next to the ereader-dashboard plugin: one Wi-Fi session, power button, cover, no Wi-Fi, a fault
 bench/run.sh bench/scenarios/words.lua         # single words and a real account's shapes: the right one of a word's places, both ways
 bench/run.sh bench/scenarios/links.lua         # a tapped link: Save to Readwise in KOReader's link dialog, it waits offline, Sync sends it and its page comes down
 bench/run.sh bench/scenarios/update.lua        # Update against the real GitHub releases (needs the network)
@@ -47,7 +48,7 @@ docs/   the books folder (KOReader's home folder)
 out/    result.json, koreader.log, server.json, server.log, screenshots
 ```
 
-Options: `--home DIR` reuses a run folder, so settings, books and the plugin's data survive like a KOReader restart (run several scenarios in a row with the same `--home`); `--fixture NAME` / `--no-server`; `--timeout SEC` (default 180, or the scenario's); `--screen WxH` (default 1264x1680, a Kobo Libra Colour, at 300 dpi); `--x11`; `--quiet`.
+Options: `--home DIR` reuses a run folder, so settings, books and the plugin's data survive like a KOReader restart (run several scenarios in a row with the same `--home`); `--fixture NAME` / `--no-server`; `--timeout SEC` (default 180, or the scenario's); `--screen WxH` (default 1264x1680, a Kobo Libra Colour, at 300 dpi); `--also DIR` loads another plugin folder too (repeatable; a scenario asks for one of `bench/work/also/` with `-- bench: also=NAME`); `--x11`; `--quiet`.
 
 KOReader runs with `env -i` (its own HOME, KO_HOME, `LC_ALL=C.UTF-8`), in its own process group under `timeout`; at the end the group and the stand-in are killed, so nothing is left behind. The settings file it starts with skips the quickstart guide and first-start notices (`quickstart_shown_version`, `color_rendering`), starts in the file manager in `docs/` and sets 300 dpi.
 

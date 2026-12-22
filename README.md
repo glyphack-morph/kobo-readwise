@@ -15,6 +15,7 @@ License: AGPL-3.0, like KOReader and kobo-draw. The updater, the HTTPS client an
 - Document tags and the document note can be edited on the device, offline too.
 - A link in a book can be saved to Reader: tap it and choose Save to Readwise. It works offline and is sent at the next sync.
 - Marking a document finished archives it in Reader at the next sync and removes it from the device. So does Archive in the Readwise menu, for a document you do not want to finish. A document you move out of the Inbox in Reader leaves the device at the next sync.
+- Once a day a sync runs by itself when the Kobo goes to sleep (Settings > Sync when the device goes to sleep).
 - Everything is in one folder, opened with Readwise > Library.
 - Updates over Wi-Fi from GitHub releases: Readwise > Update.
 
@@ -51,6 +52,7 @@ Settings > Check the access token asks Readwise whether the token works.
 Everything is under the tools tab (the wrench) > Readwise, the first entry there (the second when kobo-draw's Draw is installed too).
 
 - **Sync** does everything, in both directions, and ends with a short report. The first one downloads your Inbox; a large Inbox takes a while because Reader allows 20 list requests a minute (the screen counts down when Reader asks for a pause). Tap the progress message to stop; what was done is kept and the next Sync does the rest. Sync can also be bound to a gesture (KOReader's gesture manager > General > Readwise: sync).
+- **Before sleep** a sync also runs by itself, once a day: you press the power button or close the cover, the screen says "Syncing with Readwise before sleep…", and then the Kobo sleeps. Press the power button to skip the rest and sleep now; open the cover again and the Kobo stays awake. It turns Wi-Fi on when needed and waits at most 20 seconds for it, takes at most about two minutes in all, and does nothing under 15 % battery unless the Kobo is charging. Without Wi-Fi the Kobo just sleeps, and the next try is at the first sleep two hours later or more. Settings > **Last sync** shows when the last one was; tap it for its report. The switch is above it, on at first.
 - **Library** opens the Readwise folder. Open a document like any book. A file is named "{title} From {author}", or only the title when Reader has no author. Files that were on the Kobo before v0.3.0 keep their old name.
 - **Highlights**: highlight and add notes the normal KOReader way. At the next Sync they are in Reader. Highlights and notes made in Reader appear in the book the next time it is opened after a Sync. Deleting a highlight on the Kobo deletes it in Reader. (Reader's API does not say when a highlight was deleted in Reader, so that one stays on the Kobo until you delete it there too.)
 - **Reading position**: where you stopped goes to Reader at Sync. When you read further in Reader, the book opens at that place after the next Sync, with "Moved to your place in Reader."; KOReader's Back returns to where it was.
@@ -122,6 +124,15 @@ The link between a KOReader highlight and a Reader highlight is the field `rw_id
 
 The store also keeps `cursors.highlights_after`, the newest `updated_at` among the highlights fetched from Reader so far (Reader's clock, never the device's), and `links`, the URLs the owner chose Save to Readwise for that the next sync sends, oldest first.
 
+### Sleep
+
+`sleep.lua` wraps `UIManager.event_handlers.Suspend` once and calls what it replaced, so it stacks with other plugins that do the same: with ereader-dashboard the order is this sync, the dashboard, KOReader's sleep, in one Wi-Fi session that KOReader's handler ends.
+
+- The device goes to sleep. The replaced handler is called exactly once per sleep, whatever fails in between; a sync that does not come back is left behind. The one exception is a cover opened again during the sync: then the device stays awake.
+- `Sleep.due` alone decides whether a sync runs: a token, the switch on, 20 hours since the last sync that finished, 2 hours since the last try (kept before it starts), 15 % battery or charging, not asleep already.
+- It is the same sync as from the menu, through `SyncUI.engine`, with 15 seconds for a request, two minutes in all, and no waiting out of a 429.
+- KOReader's loop gets a turn before each request, to see the power button. The top of `sleep.lua` says which two things of the button need care.
+
 ### Modules (prefix `koboreadwise.`, see loader.lua)
 
 Every module takes what it needs from outside as arguments, so tests pass fakes. Results are tables `{ ok = true, ... }` or `{ ok = false, kind = "...", error = "..." }`, as in kobo-draw's https client.
@@ -131,7 +142,7 @@ Every module takes what it needs from outside as arguments, so tests pass fakes.
 | `https` | HTTPS client with the certificate and host name always checked. `Https.request{ net, method, url, headers, body, allow, max_bytes, deadline, sink, cafile }` returns `{ ok = true, status, headers, body }` for a 2xx answer and `{ ok = false, kind, status, headers, body, error }` otherwise (kind `status` for a non 2xx answer, with its body). `Https.get` is the same with GET. | sockets |
 | `tls`, `verified_tls`, `json`, `jsoncodec` | from kobo-draw, unchanged | |
 | `updater`, `update_ui` | self-update from GitHub releases, from kobo-draw | plugin folder |
-| `settings` | the owner's choices: token, folder, skipped categories. One table of defaults and validation. | KOReader settings |
+| `settings` | the owner's choices: token, folder, skipped categories, sync at sleep; and how the last sync went. One table of defaults and validation. | KOReader settings |
 | `api` | the Readwise endpoints, nothing else: list (one page), create_highlight, save_url, update, delete, tags, check_token. Waits out a 429 through the `wait(seconds)` function it is given. | `https` |
 | `store` | the records above | one file |
 | `epub` | `Epub.build{...}`: Reader's HTML and its pictures into one EPUB file, text untouched | files |
@@ -140,9 +151,10 @@ Every module takes what it needs from outside as arguments, so tests pass fakes.
 | `highlights` | pure: compares KOReader's highlights, the record and Reader's highlights and returns the list of actions | |
 | `placement` | finds a passage in the open book and returns its start and end, checked against the book's text | open document |
 | `sync` | the one sync engine: runs the steps in order and returns a report | all of the above |
-| `sync_ui` | Sync on screen: progress, stopping, the pause Reader asks for, the report; what happens when a book opens; the sync engine's link to the real KOReader | KOReader widgets |
+| `sync_ui` | Sync on screen: progress, stopping, the pause Reader asks for, the report; what happens when a book opens; the sync engine's link to the real KOReader (`SyncUI.engine`, the one way into it); how the last sync went | KOReader widgets |
+| `sleep` | a sync when the device goes to sleep, see Sleep above | `sync_ui`, KOReader's sleep handler, Wi-Fi |
 | `menu`, `dialogs` | the Readwise menu, tag picker, note editor, the list of highlights not placed | KOReader widgets |
-| `main` | plugin entry: registers the menu, the actions and the Save to Readwise button of KOReader's link dialog, applies a fetched position and places pending highlights when a book opens | |
+| `main` | plugin entry: registers the menu, the actions and the Save to Readwise button of KOReader's link dialog, installs the sleep handler, applies a fetched position and places pending highlights when a book opens | |
 
 ### The sync steps (`sync.lua`)
 
@@ -173,7 +185,7 @@ Tools > Readwise:
 - For the open document: Tags, Note, Archive, Move to Later. Archive and Move to Later are remembered offline and carried out at the next sync, after which the document leaves the device.
 - Highlights not placed: highlights from Reader not found in a book's text, and highlights made here that Reader refused, by document.
 - Links to save at the next Sync: N. Only there while links wait; shows them.
-- Settings (access token, types) and Update.
+- Settings (access token, types, sync at sleep, last sync) and Update.
 
 The token from the computer: a text file named `readwise-token.txt` holding only the token, put at the top level of the device's storage over USB (on a Kobo that is `/mnt/onboard`, KOReader's `Device.home_dir`) or in the Readwise folder. The plugin looks for it when the Readwise menu opens and when Sync starts, keeps the token in its settings and removes the file, so the token does not stay in a visible file. Settings > Token also takes it typed on the device.
 

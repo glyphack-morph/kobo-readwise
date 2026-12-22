@@ -2,7 +2,8 @@
 Sync on the screen: Wi-Fi, then the sync engine (sync.lua) with a message
 that follows it and can stop it, then a report. Also what happens when a
 book of the library is opened: a position taken from Reader is jumped to
-and highlights that waited for the book are placed.
+and highlights that waited for the book are placed. SyncUI.engine is the
+one way into the engine, also for the sync before sleep (sleep.lua).
 
 The engine blocks the screen while it talks to Readwise. It runs inside
 KOReader's Trapper, which shows each progress line and, when the message
@@ -34,9 +35,11 @@ SyncUI.PICTURE_DEADLINE = 30
 -- tap is only seen between two naps).
 SyncUI.WAIT_STEP = 2
 
--- The Reader API for this plugin's settings, or nil and why. wait is the
--- function the API calls to sit out a "too many requests" answer.
-function SyncUI.api(plugin, wait)
+-- The Reader API for this plugin's settings, or nil and why. hooks: wait,
+-- the function the API calls to sit out a "too many requests" answer, and
+-- deadline, the seconds one request may take (both optional).
+function SyncUI.api(plugin, hooks)
+    hooks = hooks or {}
     local shared = plugin.shared
     local settings = shared.settings
     return Api.new{
@@ -45,8 +48,8 @@ function SyncUI.api(plugin, wait)
         token = function() return settings:get("token") end,
         base = settings:get("api_base"),
         cafile = settings:get("cafile"),
-        deadline = SyncUI.DEADLINE,
-        wait = wait,
+        deadline = hooks.deadline or SyncUI.DEADLINE,
+        wait = hooks.wait,
     }
 end
 
@@ -105,7 +108,7 @@ end
 
 --[[
 What the sync engine works with (sync.lua's ctx), or nil and what to tell
-the owner. hooks: progress, cancelled, wait.
+the owner. hooks: progress, cancelled, wait, deadline (all optional).
 ]]
 function SyncUI.context(plugin, hooks)
     hooks = hooks or {}
@@ -115,7 +118,7 @@ function SyncUI.context(plugin, hooks)
     if not store then
         return nil, T(_("The plugin's library file could not be read, so nothing was changed: %1"), tostring(why))
     end
-    local api, api_why = SyncUI.api(plugin, hooks.wait)
+    local api, api_why = SyncUI.api(plugin, hooks)
     if not api then
         return nil, tostring(api_why)
     end
@@ -135,7 +138,7 @@ function SyncUI.context(plugin, hooks)
                 net = shared.net,
                 url = url,
                 max_bytes = max_bytes or Epub.LIMITS.max_image_bytes,
-                deadline = SyncUI.PICTURE_DEADLINE,
+                deadline = math.min(SyncUI.PICTURE_DEADLINE, hooks.deadline or SyncUI.PICTURE_DEADLINE),
                 allow = function() return true end,
                 cafile = settings:get("cafile"),
             }
@@ -155,6 +158,71 @@ function SyncUI.context(plugin, hooks)
         cancelled = hooks.cancelled,
         log = function(text) logger.warn("koboreadwise: sync:", text) end,
     }
+end
+
+-- True while the engine runs: it lets KOReader's loop turn between
+-- requests, and two runs must never work on one library. Whoever starts one
+-- asks first.
+local running = false
+
+function SyncUI.is_running()
+    return running
+end
+
+-- Runs the engine with `hooks` (SyncUI.context) and returns its report, or
+-- nil and what to tell the owner. A fault in the plugin is logged.
+function SyncUI.engine(plugin, hooks)
+    assert(not running, "a sync is already running")
+    local ctx, why = SyncUI.context(plugin, hooks)
+    if not ctx then
+        return nil, why
+    end
+    -- The device must not go to sleep in the middle.
+    local paused = PluginShare.pause_auto_suspend
+    PluginShare.pause_auto_suspend = true
+    running = true
+    local ok, report = xpcall(function() return require("koboreadwise.sync").run(ctx) end, debug.traceback)
+    running = false
+    PluginShare.pause_auto_suspend = paused
+    -- Files came and went: the file browser shows them.
+    local chooser = plugin.ui and plugin.ui.file_chooser
+    if chooser and chooser.refreshPath then
+        chooser:refreshPath()
+    end
+    if not ok then
+        logger.err("koboreadwise: the sync failed:", report)
+        return nil, T(_("The sync stopped on a fault in the plugin. What was done so far is saved.\n\n%1"),
+            tostring(report):match("^[^\n]*"))
+    end
+    return report
+end
+
+--[[
+Keeps how the last whole sync went, as the setting last_sync:
+  tried, done   seconds (os.time) of the last one, and of the last one that
+                finished
+  before_sleep  true when the last one ran because the device went to sleep
+  text          its report, or why there is none
+]]
+function SyncUI.remember(plugin, before_sleep, text, finished)
+    local settings = plugin.shared.settings
+    local last = settings:get("last_sync")
+    last.tried, last.before_sleep, last.text = os.time(), before_sleep or nil, text
+    if finished then
+        last.done = last.tried
+    end
+    settings:set("last_sync", last)
+end
+
+-- That record as one line for the menu.
+function SyncUI.last_line(settings)
+    local last = settings:get("last_sync")
+    if type(last.tried) ~= "number" then
+        return _("Last sync: never")
+    end
+    return T(_("Last sync: %1"), os.date("%d %b %H:%M", last.tried))
+        .. (last.before_sleep and _(", before sleep") or "")
+        .. (last.done ~= last.tried and _(", not finished") or "")
 end
 
 -- The lines of the report that count what this sync did, in the order
@@ -265,39 +333,22 @@ function SyncUI.sync(plugin)
     end
     Trapper:setPausedText(_("Stop the sync?"), _("Stop"), _("Continue"))
     progress(_("Syncing with Readwise…"))
-    local ctx, why = SyncUI.context(plugin, {
+    local report, why = SyncUI.engine(plugin, {
         progress = progress,
         cancelled = function() return stopped end,
         wait = wait,
     })
-    local ok, report
-    if ctx then
-        -- The device must not go to sleep in the middle.
-        local paused = PluginShare.pause_auto_suspend
-        PluginShare.pause_auto_suspend = true
-        ok, report = xpcall(function() return require("koboreadwise.sync").run(ctx) end, debug.traceback)
-        PluginShare.pause_auto_suspend = paused
-    end
     Trapper:reset()
-    if not ctx then
+    SyncUI.remember(plugin, false, report and SyncUI.report_text(report) or why, report and report.ok)
+    if report then
+        SyncUI.show_report(report)
+    else
         Dialogs.tell(why)
-        return
     end
-    if not ok then
-        logger.err("koboreadwise: the sync failed:", report)
-        Dialogs.tell(T(_("The sync stopped on a fault in the plugin. What was done so far is saved.\n\n%1"),
-            tostring(report):match("^[^\n]*")))
-        return
-    end
-    -- Files came and went: the file browser shows them.
-    local chooser = plugin.ui and plugin.ui.file_chooser
-    if chooser and chooser.refreshPath then
-        chooser:refreshPath()
-    end
-    SyncUI.show_report(report)
 end
 
--- Readwise > Sync: needs a token and Wi-Fi, then runs.
+-- Readwise > Sync: needs a token and Wi-Fi, then runs, unless a sync is
+-- running already.
 function SyncUI.run(plugin)
     local shared = plugin.shared
     if not shared.settings:has_token() then
@@ -305,6 +356,10 @@ function SyncUI.run(plugin)
         return
     end
     shared.wifi(_("Waiting for Wi-Fi to sync with Readwise…"), function()
+        if running then
+            Dialogs.tell(_("A sync is already running."))
+            return
+        end
         Trapper:wrap(function() SyncUI.sync(plugin) end)
     end, {
         no_wifi = _("Wi-Fi did not connect, so nothing was synced. Check Wi-Fi and try again."),

@@ -4,9 +4,9 @@ position, highlights, notes and tags both ways (see the README).
 
 This file wires the plugin into KOReader and stays small on purpose. It
 needs only the loader and, for Update, the update modules. Everything else
-is loaded inside a guard when the Readwise menu opens, so a version with a
-fault elsewhere still shows Tools > Readwise > Update, and the next
-version can be installed over Wi-Fi.
+is loaded inside a guard, so a version with a fault elsewhere still shows
+Tools > Readwise > Update, and the next version can be installed over
+Wi-Fi.
 ]]
 
 local plugin_dir = debug.getinfo(1, "S").source:match("^@(.*)/[^/]*$") or "."
@@ -52,6 +52,10 @@ local function share()
     return shared
 end
 
+-- The newest plugin instance, the one whose screens are there: KOReader
+-- makes a new one on every switch between the file browser and a book.
+local newest
+
 -- Puts the Readwise entry at the top of the Tools tab, in the file browser
 -- and in the reader. Draw (kobo-draw) puts itself first the same way, so
 -- with both installed the order is Draw, Readwise whichever loads first.
@@ -82,8 +86,21 @@ function Readwise:init()
     pcall(pin_to_tools)
     pcall(self.onDispatcherRegisterActions, self)
     pcall(self.add_link_button, self)
+    newest = self
+    local ok, err = pcall(function()
+        require("koboreadwise.sleep").install(function() return newest end)
+    end)
+    if not ok then
+        logger.err("koboreadwise: no sync before sleep:", err)
+    end
     if self.ui and self.ui.menu then
         self.ui.menu:registerToMainMenu(self)
+    end
+end
+
+function Readwise:onCloseWidget()
+    if newest == self then
+        newest = nil
     end
 end
 

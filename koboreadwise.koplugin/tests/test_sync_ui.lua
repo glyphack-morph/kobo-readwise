@@ -12,6 +12,7 @@ local Settings = require("koboreadwise.settings")
 
 local SyncUI = KO.load("sync_ui")
 local UIManager = KO.UIManager
+local with_engine = KO.with_engine
 
 local TOKEN = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdefghijklmn"
 local HOME = "/mnt/onboard"
@@ -65,15 +66,6 @@ local function plugin(opts)
     return p
 end
 
--- Runs fn with `engine` as the sync engine.
-local function with_engine(engine, fn)
-    local saved = package.loaded["koboreadwise.sync"]
-    package.loaded["koboreadwise.sync"] = engine
-    local ok, err = pcall(fn)
-    package.loaded["koboreadwise.sync"] = saved
-    assert(ok, err)
-end
-
 T.case("Sync without a token says where to set it and asks for nothing", function()
     local p = plugin{ token = false }
     with_engine({ run = function() error("must not run") end }, function()
@@ -89,6 +81,35 @@ T.case("Sync without Wi-Fi says so and does not run", function()
         SyncUI.run(p)
     end)
     T.truthy(KO.top().text:find("nothing was synced", 1, true))
+end)
+
+T.case("the last sync is kept for the menu: a good one, then one that broke off", function()
+    local p = plugin()
+    with_engine({ run = function() return report() end }, function() SyncUI.run(p) end)
+    local last = p.shared.settings:get("last_sync")
+    T.eq(last.text, "Sync finished.\nNothing had changed on either side.")
+    T.eq(last.done, last.tried)
+    T.eq(last.before_sleep, nil)
+    last.done, last.tried = 5, 5
+    p.shared.settings:set("last_sync", last)
+    with_engine({ run = function() error("boom") end }, function() SyncUI.run(p) end)
+    last = p.shared.settings:get("last_sync")
+    T.eq(last.done, 5, "the last good one is still known")
+    T.truthy(last.tried > 5)
+    T.truthy(last.text:find("boom", 1, true))
+end)
+
+T.case("Sync while a sync runs says so and starts no second one", function()
+    local p = plugin()
+    local runs = 0
+    with_engine({ run = function()
+        runs = runs + 1
+        SyncUI.run(p)
+        T.eq(KO.top().text, "A sync is already running.")
+        return report()
+    end }, function() SyncUI.run(p) end)
+    T.eq(runs, 1)
+    T.falsy(SyncUI.is_running())
 end)
 
 T.case("a sync: the engine gets its tools, its progress lines show, then the report and a fresh file list", function()

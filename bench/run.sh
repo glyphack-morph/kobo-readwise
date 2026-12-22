@@ -16,10 +16,12 @@
 #     --quiet         print only the result, not where things are
 #     --plugin DIR    test this koboreadwise.koplugin folder (for example an
 #                     unzipped release) instead of the source next to bench/
+#     --also DIR      load this other plugin folder too (may be repeated)
 #
 # A scenario asks for things in comment lines anywhere in it:
 #   -- bench: server=basic        start the stand-in with fixtures/basic.json
 #   -- bench: timeout=120
+#   -- bench: also=ereader-dashboard   the plugin setup.sh put in work/also/
 set -uo pipefail
 
 BENCH="$(cd "$(dirname "$0")" && pwd)"
@@ -27,7 +29,7 @@ PROJECT="$(dirname "$BENCH")"
 APP="$BENCH/koreader/lib/koreader"
 PLUGIN="$PROJECT/koboreadwise.koplugin"
 
-HOME_DIR="" FIXTURE="" NO_SERVER=0 TIMEOUT="" SCREEN="1264x1680" X11=0 QUIET=0
+HOME_DIR="" FIXTURE="" NO_SERVER=0 TIMEOUT="" SCREEN="1264x1680" X11=0 QUIET=0 ALSO=()
 while [ $# -gt 0 ]; do
     case "$1" in
         --home) HOME_DIR="$2"; shift 2 ;;
@@ -38,7 +40,8 @@ while [ $# -gt 0 ]; do
         --x11) X11=1; shift ;;
         --quiet) QUIET=1; shift ;;
         --plugin) PLUGIN="$(realpath "$2")"; shift 2 ;;
-        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+        --also) ALSO+=("$(realpath "$2")"); shift 2 ;;
+        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
         -*) echo "run: unknown option $1" >&2; exit 5 ;;
         *) break ;;
     esac
@@ -55,6 +58,11 @@ directive() { grep -oE -- "^-- bench:.*\b$1=[^ ]+" "$SCENARIO" | head -1 | sed -
 [ -n "$TIMEOUT" ] || TIMEOUT="$(directive timeout)"
 [ -n "$TIMEOUT" ] || TIMEOUT=180
 [ "$NO_SERVER" = 1 ] && FIXTURE=""
+NEEDS="$(directive also)"
+[ -z "$NEEDS" ] || ALSO+=("$BENCH/work/also/$NEEDS.koplugin")
+for DIR in "${ALSO[@]}"; do
+    [ -f "$DIR/main.lua" ] || { echo "run: no plugin in $DIR; run bench/setup.sh first" >&2; exit 5; }
+done
 
 NAME="$(basename "$SCENARIO" .lua)"
 if [ -n "$HOME_DIR" ]; then
@@ -80,9 +88,12 @@ return {
 }
 EOF
 fi
-# Both plugins are linked into this KOReader's user plugins folder.
+# The plugins are linked into this KOReader's user plugins folder.
 ln -sfn "$PLUGIN" "$RUN/ko/plugins/koboreadwise.koplugin"
 ln -sfn "$BENCH/benchdriver.koplugin" "$RUN/ko/plugins/benchdriver.koplugin"
+for DIR in "${ALSO[@]}"; do
+    ln -sfn "$DIR" "$RUN/ko/plugins/$(basename "$DIR")"
+done
 
 MOCK_PID="" KO_PID=""
 cleanup() {

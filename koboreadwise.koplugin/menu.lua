@@ -449,6 +449,19 @@ function Menu.settings(plugin)
             text = _("Types to download"),
             sub_item_table_func = function() return Menu.types_menu(plugin) end,
         },
+        {
+            text = _("Sync when the device goes to sleep"),
+            checked_func = function() return settings:get("sleep_sync") end,
+            callback = function() settings:set("sleep_sync", not settings:get("sleep_sync")) end,
+        },
+        {
+            text_func = function() return SyncUI.last_line(settings) end,
+            enabled_func = function() return settings:get("last_sync").text ~= nil end,
+            keep_menu_open = true,
+            callback = function()
+                Dialogs.show_text(_("Last sync"), settings:get("last_sync").text)
+            end,
+        },
     }
 end
 

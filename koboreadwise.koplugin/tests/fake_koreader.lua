@@ -1,6 +1,6 @@
 --[[
 Small stand-ins of the KOReader modules the plugin's screens use (menu.lua,
-dialogs.lua, sync_ui.lua), for tests under plain LuaJIT.
+dialogs.lua, sync_ui.lua, sleep.lua), for tests under plain LuaJIT.
 
   local KO = require("fake_koreader")
   local Menu, SyncUI = KO.load("menu", "sync_ui")   -- fresh copies over the stand-ins
@@ -14,6 +14,17 @@ dialogs.lua, sync_ui.lua), for tests under plain LuaJIT.
                              -- owner stops the work at), paused, resets
   KO.slept                   -- seconds given to ffi/util's sleep
   KO.PluginShare             -- the pluginshare table
+  KO.clock                   -- seconds since the start of the device
+  KO.run(seconds)            -- KOReader's loop: runs what is scheduled in
+                             -- the next `seconds` (default: all of it)
+  KO.standby                 -- preventStandby calls not yet taken back
+  KO.device                  -- Device: screen_saver_mode, is_cover_closed,
+                             -- battery, charging
+  KO.radio                   -- NetworkMgr: on, connected; connects_in, the
+                             -- seconds it needs (nil: never); refuse, what
+                             -- enableWifi returns instead of starting; ons
+                             -- and offs count the calls
+  KO.with_engine(engine, fn) -- runs fn with `engine` as the sync engine
 
 The stand-ins are in package.loaded only while the modules load, so other
 tests see KOReader's modules as they were.
@@ -46,7 +57,79 @@ function UIManager:close(w)
     end
 end
 function UIManager:forceRePaint() KO.repaints = KO.repaints + 1 end
+UIManager.event_handlers = {}
+function UIManager:scheduleIn(seconds, fn)
+    KO.tasks[#KO.tasks + 1] = { at = KO.clock + seconds, fn = fn }
+end
+function UIManager:nextTick(fn) self:scheduleIn(0, fn) end
+function UIManager:unschedule(fn)
+    local found = false
+    for i = #KO.tasks, 1, -1 do
+        if KO.tasks[i].fn == fn then
+            table.remove(KO.tasks, i)
+            found = true
+        end
+    end
+    return found
+end
+function UIManager:getElapsedTimeSinceBoot() return KO.clock end
+function UIManager:preventStandby() KO.standby = KO.standby + 1 end
+function UIManager:allowStandby() KO.standby = KO.standby - 1 end
 KO.UIManager = UIManager
+
+function KO.run(seconds)
+    local stop_at = KO.clock + (seconds or math.huge)
+    while true do
+        local first
+        for i, task in ipairs(KO.tasks) do
+            if task.at <= stop_at and (not first or task.at < KO.tasks[first].at) then
+                first = i
+            end
+        end
+        if not first then
+            break
+        end
+        local task = table.remove(KO.tasks, first)
+        KO.clock = math.max(KO.clock, task.at)
+        task.fn()
+    end
+    if seconds then
+        KO.clock = stop_at
+    end
+end
+
+local Device = {}
+function Device:getPowerDevice()
+    return {
+        getCapacity = function() return self.battery end,
+        isCharging = function() return self.charging end,
+    }
+end
+KO.device = Device
+
+local NetworkMgr = {}
+function NetworkMgr:isWifiOn() return self.on end
+function NetworkMgr:isConnected() return self.connected end
+function NetworkMgr:enableWifi()
+    self.ons = self.ons + 1
+    if self.refuse then
+        return self.refuse[1]
+    end
+    self.on, self.pending_connection = true, true
+    if self.connects_in then
+        UIManager:scheduleIn(self.connects_in, function()
+            if self.on then
+                self.connected, self.pending_connection, self.wifi_was_on = true, false, true
+            end
+        end)
+    end
+    return true
+end
+function NetworkMgr:disableWifi()
+    self.offs = self.offs + 1
+    self.on, self.connected, self.pending_connection = false, false, false
+end
+KO.radio = NetworkMgr
 
 local Trapper = {}
 function Trapper:wrap(fn) fn() end
@@ -70,6 +153,9 @@ local stubs = {
     ["ui/uimanager"] = UIManager,
     ["ui/trapper"] = Trapper,
     ["pluginshare"] = KO.PluginShare,
+    ["device"] = Device,
+    ["ui/network/manager"] = NetworkMgr,
+    ["ui/time"] = { to_number = function(t) return t end },
     ["logger"] = { info = function() end, warn = function() end, err = function() end },
     ["ffi/util"] = {
         template = function(s, ...)
@@ -82,7 +168,7 @@ local stubs = {
 }
 
 -- The plugin modules that use KOReader's widgets: loaded afresh together.
-local SCREENS = { "menu", "dialogs", "sync_ui" }
+local SCREENS = { "menu", "dialogs", "sync_ui", "sleep" }
 
 -- Fresh copies of the named plugin modules, loaded over the stand-ins.
 function KO.load(...)
@@ -114,6 +200,20 @@ function KO.reset()
     KO.shown, KO.repaints, KO.slept = {}, 0, 0
     Trapper.infos, Trapper.dismiss_at, Trapper.paused, Trapper.resets = {}, nil, nil, 0
     KO.PluginShare.pause_auto_suspend = nil
+    KO.clock, KO.tasks, KO.standby = 1000, {}, 0
+    Device.screen_saver_mode, Device.is_cover_closed = false, false
+    Device.battery, Device.charging = 80, false
+    NetworkMgr.on, NetworkMgr.connected, NetworkMgr.pending_connection = false, false, false
+    NetworkMgr.connects_in, NetworkMgr.refuse, NetworkMgr.wifi_was_on = 3, nil, false
+    NetworkMgr.ons, NetworkMgr.offs = 0, 0
+end
+
+function KO.with_engine(engine, fn)
+    local saved = package.loaded["koboreadwise.sync"]
+    package.loaded["koboreadwise.sync"] = engine
+    local ok, err = pcall(fn)
+    package.loaded["koboreadwise.sync"] = saved
+    assert(ok, err)
 end
 
 function KO.top() return KO.shown[#KO.shown] end

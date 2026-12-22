@@ -30,6 +30,7 @@ Loader.MODULES = {
     "placement",
     "position",
     "settings",
+    "sleep",
     "store",
     "sync",
     "sync_ui",
