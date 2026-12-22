@@ -30,6 +30,7 @@ bench/run.sh bench/scenarios/deleted.lua       # documents deleted in Reader: te
 bench/run.sh bench/scenarios/names.lua         # file names: title From author, Persian, no author; a file already there keeps its name
 bench/run.sh bench/scenarios/sleep.lua         # the sync before sleep, next to the ereader-dashboard plugin: one Wi-Fi session, power button, cover, no Wi-Fi, a fault
 bench/run.sh bench/scenarios/online.lua        # with Wi-Fi on: tags, note, highlights and Archive sent soon after the change, nothing sent twice
+bench/run.sh bench/scenarios/pieces.lua        # ten highlights on a slow line go in pieces: how long KOReader stands still
 bench/run.sh bench/scenarios/words.lua         # single words and a real account's shapes: the right one of a word's places, both ways
 bench/run.sh bench/scenarios/links.lua         # a tapped link: Save to Readwise in KOReader's link dialog, it waits offline, Sync sends it and its page comes down
 bench/run.sh bench/scenarios/update.lua        # Update against the real GitHub releases (needs the network)

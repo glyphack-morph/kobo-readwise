@@ -1417,3 +1417,26 @@ T.case("many documents left in Reader and only one stays: no question asked", fu
     T.eq(r.removed, 2)
     T.eq(#e.reader.calls, before + 2)
 end)
+
+T.case("one document in pieces: a stop comes after a change was sent, never before, and the rest follows", function()
+    local words = {}
+    for i = 1, 40 do words[i] = "word" .. i .. " here" end
+    local e, file = synced_one("<p>" .. table.concat(words, ". ") .. ".</p>")
+    for i = 1, 40 do e.dev:highlight(file, words[i], "note " .. i) end
+    e.store:get("d1").edits = { note = "thoughts" }
+    T.eq(Sync.waiting(e.ctx, "d1"), 41)
+    -- The time is always up: the smallest piece there is.
+    e.ctx.cancelled = function(written) return written == true end
+    for left = 40, 1, -1 do
+        local before = #e.reader.calls
+        local r = send(e, "d1")
+        T.eq(r.stopped.kind, "cancelled")
+        T.eq(#e.reader.calls, before + 3, "changed highlights, the document, one highlight")
+        T.eq(Sync.waiting(e.ctx, "d1"), left)
+    end
+    T.truthy(send(e, "d1").ok)
+    T.eq(Sync.waiting(e.ctx, "d1"), nil)
+    T.eq(#e.reader:highlights_of("d1"), 40)
+    T.eq(e.reader.docs.d1.notes, "thoughts")
+    for _, item in ipairs(e.dev.books[file].items) do T.truthy(item.rw_id) end
+end)

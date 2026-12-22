@@ -75,7 +75,6 @@ function UIManager:unschedule(fn)
     return found
 end
 function UIManager:getTopmostVisibleWidget() return KO.shown[#KO.shown] or KO.ui end
-function UIManager:getElapsedTimeSinceBoot() return KO.clock end
 function UIManager:preventStandby() KO.standby = KO.standby + 1 end
 function UIManager:allowStandby() KO.standby = KO.standby - 1 end
 KO.UIManager = UIManager
@@ -170,7 +169,10 @@ local stubs = {
     ["pluginshare"] = KO.PluginShare,
     ["device"] = Device,
     ["ui/network/manager"] = NetworkMgr,
-    ["ui/time"] = { to_number = function(t) return t end },
+    ["ui/time"] = {
+        to_number = function(t) return t end,
+        boottime_or_monotonic = function() return KO.clock end,
+    },
     ["logger"] = { info = function() end, warn = function() end, err = function() end },
     ["ffi/util"] = {
         template = function(s, ...)

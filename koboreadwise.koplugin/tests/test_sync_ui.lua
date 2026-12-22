@@ -357,10 +357,14 @@ T.case("opening a book of the library: Reader's position is jumped to with a not
 end)
 
 -- Sending at once. The engine here is a stand-in with one switch per
--- document: s.waiting[id], taken away by a run unless s.fails.
+-- document: s.waiting[id], taken away by a run unless s.fails. As a number
+-- it is that many changes, of s.seconds each, after two requests of the
+-- same length; the run asks before each whether to stop, as the real one.
 local function sending(opts)
+    -- A fresh one: it remembers a failure for a while.
+    SyncUI = KO.load("sync_ui")
     local p = plugin(opts)
-    local s = { p = p, waiting = {}, runs = {}, online = true }
+    local s = { p = p, waiting = {}, runs = {}, pieces = {}, online = true }
     p.shared.online = function() return s.online end
     p.shared.current = function() return p end
     p.guarded = function(_, _, action) action() end
@@ -373,13 +377,28 @@ local function sending(opts)
         waiting = function(ctx, id)
             T.eq(ctx.store, store)
             T.eq(ctx.ui, p.ui)
-            return s.waiting[id] == true
+            return s.waiting[id] == true and 1 or s.waiting[id]
         end,
         run = function(ctx)
             T.truthy(ctx.only, "one document, never a whole sync")
             T.eq(ctx.api.deadline, SyncUI.SEND_DEADLINE)
             s.runs[#s.runs + 1] = ctx.only
             s.said_meanwhile = KO.top() and KO.top().text
+            local started = KO.clock
+            while type(s.waiting[ctx.only]) == "number" do
+                local written = KO.clock > started
+                if not written then
+                    KO.clock = KO.clock + 2 * s.seconds
+                end
+                if ctx.cancelled(written) then
+                    s.pieces[#s.pieces + 1] = KO.clock - started
+                    return report{ ok = false, stopped = { kind = "cancelled" } }
+                end
+                KO.clock = KO.clock + s.seconds
+                if not s.refused then
+                    s.waiting[ctx.only] = s.waiting[ctx.only] > 1 and s.waiting[ctx.only] - 1 or nil
+                end
+            end
             if s.fails then
                 return report{ ok = false, stopped = { kind = "connect" } }
             end
@@ -534,4 +553,62 @@ T.case("while a sync runs nothing else is sent; after it, what still waits is", 
     end)
     T.eq(during, 0)
     T.same(s.runs, { "d1" })
+end)
+
+T.case("many highlights go in pieces of a few seconds, each when the screen is untouched again", function()
+    for _, seconds in ipairs({ 0.3, 1, 8 }) do
+        local s = sending()
+        s.waiting.d1, s.seconds = 40, seconds
+        s.run(function()
+            SyncUI.send_soon(s.p, true)
+            KO.run(SyncUI.UNTOUCHED + 0.1)
+            T.eq(#s.pieces, 1)
+            T.truthy(s.waiting.d1 < 40, "something went, also when the requests before it took all the time")
+            -- The owner writes: the next piece waits.
+            for _ = 1, 20 do
+                KO.touch()
+                KO.run(1)
+            end
+            T.eq(#s.pieces, 1)
+        end)
+        T.eq(s.waiting.d1, nil, "all of it went")
+        for _, took in ipairs(s.pieces) do
+            T.truthy(took <= math.max(SyncUI.SEND_FOR + seconds, 3 * seconds), "a piece took " .. took)
+        end
+        T.eq(#KO.shown, 0, "silently")
+        T.eq(#KO.tasks, 0)
+    end
+end)
+
+T.case("a piece in which Reader takes nothing is a failure: left alone for a while", function()
+    local s = sending()
+    s.waiting.d1, s.seconds, s.refused = 5, 1, true
+    s.run(function() SyncUI.send_soon(s.p, true) end)
+    T.eq(#s.runs, 1)
+    T.eq(#KO.tasks, 0)
+end)
+
+T.case("two books at once share the time", function()
+    local s = sending()
+    s.waiting.d1, s.waiting.d2, s.seconds = 3, 3, 1
+    s.run(function()
+        SyncUI.send_soon(s.p, true)
+        s.p.ui.document.file = "/mnt/onboard/Readwise/Two.epub"
+        SyncUI.send_soon(s.p, true)
+        KO.run(SyncUI.UNTOUCHED + 0.1)
+        T.eq(#s.runs, 1)
+    end)
+    T.eq(next(s.waiting), nil)
+end)
+
+T.case("a choice in the menu is sent to the end, under its message", function()
+    local s = sending()
+    s.waiting.d1, s.seconds = 10, 1
+    s.engine.run = function(ctx)
+        T.falsy(ctx.cancelled)
+        s.waiting.d1 = nil
+        return report()
+    end
+    s.run(function() SyncUI.send_now(s.p, "d1") end)
+    T.eq(KO.top().text, "Sent to Readwise.")
 end)

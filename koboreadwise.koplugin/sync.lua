@@ -12,7 +12,9 @@ tests pass a fake Reader account and a fake KOReader side:
   fetch(url, max_bytes)  a picture's bytes, or nil and an error
   fs         mode(path), make_dir(path), and rename, remove for Epub.build
   ui         ReaderUI or FileManager, only handed on to kodoc (may be nil)
-  progress(text), cancelled()  optional
+  progress(text)  optional
+  cancelled(written)  optional: true to stop here; written is true once
+             this run has sent Reader a change
   log(text)  optional: the trace of a fault in the plugin's own code
   time()     optional: the device's clock (default os.time)
   only       optional: the id of one document. Then what the owner changed
@@ -20,8 +22,9 @@ tests pass a fake Reader account and a fake KOReader side:
              download, no file removed, no reading position moved.
 
 Sync.run(ctx) -> report (see new_report)
-Sync.waiting(ctx, id) -> true when the owner changed something in that
-             document that Reader does not have yet
+Sync.waiting(ctx, id) -> how many changes the owner made in that document
+             that Reader does not have yet (its tags, note and place are
+             one), nil when none
 Sync.place_pending(ctx, id) -> { placed, unplaced }
 Sync.apply_position(ctx, id) -> true when it went to another page
 The last two are what also happens when a book is opened; they never
@@ -264,7 +267,7 @@ local function stop(kind, err, step)
 end
 
 local function check_cancel(run, step)
-    if run.ctx.cancelled() then
+    if run.ctx.cancelled(run.written) then
         stop("cancelled", "cancelled", step)
     end
 end
@@ -308,6 +311,13 @@ local function request(run, step, fn)
     return r
 end
 
+-- A request that changes something in Reader.
+local function write(run, step, fn)
+    local r = request(run, step, fn)
+    run.written = true
+    return r
+end
+
 local function save(run)
     local ok, err = run.store:save()
     if not ok then
@@ -331,7 +341,7 @@ local function send_links(run)
     end
     for i, url in ipairs(waiting) do
         run.ctx.progress(string.format("Saving link %d of %d", i, #waiting))
-        local r = request(run, "links", function() return run.ctx.api:save_url(url) end)
+        local r = write(run, "links", function() return run.ctx.api:save_url(url) end)
         run.store:remove_link(url)
         if r.ok then
             run.report.sent.links = run.report.sent.links + 1
@@ -604,7 +614,7 @@ function ACT.link(run, d, id, record, a)
 end
 
 function ACT.create(run, d, id, record, a)
-    local r = request(run, "highlights", function()
+    local r = write(run, "highlights", function()
         -- create_highlight applies Api.passage itself.
         return run.ctx.api:create_highlight{ parent_id = id, content = a.text, notes = a.note }
     end)
@@ -638,7 +648,7 @@ end
 local function send_note(run, d, id, record, a)
     local entry = record.highlights[a.id]
     if not entry then return end -- its link failed just before
-    local r = request(run, "highlights", function() return run.ctx.api:update(a.id, { notes = a.note }) end)
+    local r = write(run, "highlights", function() return run.ctx.api:update(a.id, { notes = a.note }) end)
     if not r.ok then
         if r.kind == "gone" then
             entry.state = "gone"
@@ -666,7 +676,7 @@ function ACT.take_note(run, d, id, record, a)
 end
 
 function ACT.delete_there(run, d, id, record, a)
-    local r = request(run, "highlights", function() return run.ctx.api:delete(a.id) end)
+    local r = write(run, "highlights", function() return run.ctx.api:delete(a.id) end)
     if r.ok then
         record.highlights[a.id] = nil
         run.report.sent.deleted = run.report.sent.deleted + 1
@@ -716,11 +726,13 @@ end
 -- The actions that bring something of the owner's to Reader.
 local SENDS = { link = true, create = true, send_note = true, delete_there = true }
 
+-- How many of them wait.
 local function highlights_wait(record, state)
+    local n = 0
     for _, a in ipairs(plan(record, state)) do
-        if SENDS[a.op] then return true end
+        if SENDS[a.op] then n = n + 1 end
     end
-    return false
+    return n
 end
 
 -- 3.2
@@ -882,7 +894,7 @@ local function send_update(run, d, id, record, update)
         for _, part in ipairs(parts) do
             fields[part.field] = part.value
         end
-        local r = request(run, "documents", function() return run.ctx.api:update(id, fields) end)
+        local r = write(run, "documents", function() return run.ctx.api:update(id, fields) end)
         if r.ok then
             for _, part in ipairs(parts) do part.done() end
         elseif r.kind == "gone" and not d.there then
@@ -950,7 +962,7 @@ local function sync_document(run, id, record)
     -- is not in the inbox is asked for only when something waits for it; an
     -- empty answer means that Reader no longer has it.
     local copy = doc
-    if not doc and (record.edits or record.rejected or highlights_wait(record, state)) then
+    if not doc and (record.edits or record.rejected or highlights_wait(record, state) > 0) then
         copy, d.gone = ask(run, "documents", id)
     end
     d.there = copy ~= nil
@@ -1201,21 +1213,21 @@ local function count_waiting(run)
     end
 end
 
--- Whether the owner changed the document's tags, note or place, and whether
--- the highlights, since Reader last had them. A document that is not on the
+-- How many changes the owner made since Reader last had them: to the
+-- document's tags, note and place (0 or 1), and to its highlights. A document that is not on the
 -- device, or not synced any more, has nothing to send.
 local function waits(ctx, id)
     local record = ctx.store:get(id)
     if not record or record.detached or not record.file or ctx.fs.mode(record.file) == nil then
-        return false, false
+        return 0, 0
     end
     local state = ctx.kodoc.read(ctx.ui, record.file)
-    return record.edits ~= nil, state.ok and highlights_wait(record, state)
+    return record.edits and 1 or 0, state.ok and highlights_wait(record, state) or 0
 end
 
 function Sync.waiting(ctx, id)
     local edits, highlights = waits(prepare(ctx), id)
-    return edits or highlights
+    return edits + highlights > 0 and edits + highlights or nil
 end
 
 -- The steps for ctx.only: step 3 for that document, which asks Reader for
@@ -1223,10 +1235,10 @@ end
 -- sides is merged here too.
 local function send_one(run)
     local edits, highlights = waits(run.ctx, run.ctx.only)
-    if highlights then
+    if highlights > 0 then
         fetch_highlights(run)
     end
-    if edits or highlights then
+    if edits + highlights > 0 then
         sync_documents(run)
     end
 end

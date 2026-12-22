@@ -42,18 +42,20 @@ SyncUI.WAIT_STEP = 2
 
 -- Sending what the owner just changed, in seconds: after a choice in the
 -- menu, without a touch after a change in the book, until the next look
--- while something else is on the screen, for one request (the screen
--- stands still meanwhile), and without a try of its own after one that
--- failed.
+-- while something else is on the screen, for one request and for one piece
+-- of what is sent unasked (the screen stands still meanwhile), and without
+-- a try of its own after one that failed.
 SyncUI.AT_ONCE = 0.5
 SyncUI.UNTOUCHED = 4
 SyncUI.LOOK_AGAIN = 2
 SyncUI.SEND_DEADLINE = 10
+SyncUI.SEND_FOR = 3
 SyncUI.LEAVE_ALONE = 600
 
--- Seconds since the device started, also while its clock is set.
+-- Seconds since the device started, also while its clock is set. Not
+-- UIManager's time, which stands still while a request blocks its loop.
 function SyncUI.now()
-    return time.to_number(UIManager:getElapsedTimeSinceBoot())
+    return time.to_number(time.boottime_or_monotonic())
 end
 
 -- The Reader API for this plugin's settings, or nil and why. hooks: wait,
@@ -423,7 +425,10 @@ The screen stands still during a request. So it waits until the reader or
 the file browser is on top, not a menu, a dialog or another plugin's page,
 and what was not asked for in the menu also waits until nobody touched the
 screen for a few seconds: a pen that writes meanwhile must not lose a
-stroke.
+stroke. For the same reason that goes in pieces: after SEND_FOR seconds no
+further request starts, and the rest waits until the screen is untouched
+again. At least one change goes in every piece, however long the requests
+before it took, so it comes to an end.
 ]]
 
 -- The documents to send, by id, true when the owner chose something in the
@@ -441,22 +446,35 @@ local function watch_touches()
     end
 end
 
-local function send(plugin, id, asked)
+-- Sends one document. What was not asked for stops at stop_at; the rest
+-- goes back into the queue.
+local function send(plugin, id, asked, stop_at)
     local store = SyncUI.store(plugin)
     local function waiting()
         return require("koboreadwise.sync").waiting(offline_context(plugin, store), id)
     end
-    if not store or not waiting() then
+    local before = store and waiting()
+    if not before then
         return
     end
     local close = asked and Dialogs.busy(_("Sending to Readwise…"))
-    local report = SyncUI.engine(plugin, { only = id, deadline = SyncUI.SEND_DEADLINE })
+    local report = SyncUI.engine(plugin, {
+        only = id,
+        deadline = SyncUI.SEND_DEADLINE,
+        cancelled = not asked and function(written) return written and SyncUI.now() >= stop_at end or nil,
+    })
     if close then
         close()
     end
-    local sent = report and report.ok and not waiting()
+    local after = waiting()
+    local sent = report and report.ok and not after
     if not sent then
-        leave_alone_until = SyncUI.now() + SyncUI.LEAVE_ALONE
+        local cut = report and report.stopped and report.stopped.kind == "cancelled"
+        if cut and (after or 0) < before then
+            queue[id] = false
+        else
+            leave_alone_until = SyncUI.now() + SyncUI.LEAVE_ALONE
+        end
     end
     if asked then
         Dialogs.notice(sent and _("Sent to Readwise.") or _("Not sent. It waits for the next Sync."))
@@ -487,10 +505,16 @@ local function send_queue(plugin)
     if open and not ids[open.id] then
         ids[open.id] = false
     end
+    local stop_at = SyncUI.now() + SyncUI.SEND_FOR
     for id, told in pairs(ids) do
-        if told or SyncUI.now() >= leave_alone_until then
-            send(plugin, id, told)
+        if not told and SyncUI.now() >= stop_at then
+            queue[id] = false
+        elseif told or SyncUI.now() >= leave_alone_until then
+            send(plugin, id, told, stop_at)
         end
+    end
+    if next(queue) ~= nil then
+        schedule(plugin, SyncUI.UNTOUCHED)
     end
 end
 
