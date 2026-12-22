@@ -74,7 +74,7 @@ One rule decides each thing, in one place.
 ### The rules of sync
 
 1. Read both sides, then send, then take, then remove. For each document the device's highlights, the record and what Reader changed are compared once (`highlights.lua`), so a note changed on both sides is merged and never overwritten. Removing a file from the device is the last step and only happens for a document whose highlights, notes and edits were all confirmed by Reader in this same sync. (A reading position Reader refuses is only noted: it is nothing the owner wrote.)
-2. Nothing is removed after a failed or cancelled listing. A document is only "gone from the inbox" when the whole inbox list was read.
+2. Nothing is removed after a failed or cancelled listing. A document is only "gone from the inbox" when the whole inbox list was read. The list is doubted when it has fewer documents than Reader's own count, or none while two or more documents would have to leave. Then each document that would leave is asked for by its id: one that Reader places elsewhere leaves at once, so an Inbox emptied on purpose empties the device in the same sync; one that Reader does not know leaves only when that is still so a day later. The rest stays, and the report says how many. (What the count means was never checked on a real account. If it means something else, this only costs a request for each document that leaves.)
 3. A side may delete only what it has seen synced. A highlight is deleted in Reader only when it carried a Reader id on the device and the owner removed it there. A missing or unreadable sidecar never counts as "deleted". Neither does a sidecar that never held a link: the plugin marks each sidecar it writes a link into (`koboreadwise_linked`), and when a record says highlights were placed but the sidecar has no mark (KOReader's "Reset" was used on the book), the highlights are placed again instead of deleted in Reader.
 4. A built EPUB is never rebuilt: KOReader's highlight positions depend on its structure.
 5. Text is never changed on the way in. The text KOReader shows must be the text Reader has, or Reader cannot place a highlight.
@@ -116,6 +116,8 @@ rejected         { [KOReader highlight key] = { text, reason } }: highlights mad
 highlights_fetched  true once Reader's existing highlights of this document were asked for
 skipped          why the document has no file ("no_content": Reader has no text for it);
                  tried again once Reader changed the document (its updated_at, kept here)
+missing_since    seconds (os.time) since when Reader does not know the document, while its
+                 answers about the Inbox are doubtful (rule 2)
 removed          true when the owner deleted the file on the device: not downloaded again
 detached         true when the document left the Inbox while the device held text of the owner's
                  that Reader never took: a normal book now, never synced or removed (rule 9)

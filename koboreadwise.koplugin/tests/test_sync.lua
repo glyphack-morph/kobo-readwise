@@ -1298,3 +1298,122 @@ T.case("a book kept as a normal one is synced again once its document is in the 
     T.eq(e.store:get("d1").detached, true)
     T.eq(dropped.note, "changed after")
 end)
+
+-- A library of three documents. e.inbox(answer) changes Reader's answer
+-- about the Inbox, e.now is the device's clock.
+local function three()
+    local e = setup()
+    e.now = 1800000000
+    e.ctx.time = function() return e.now end
+    for i = 1, 3 do e.reader:add_doc{ id = "d" .. i, title = "T" .. i } end
+    no_problems(e.sync())
+    local list = e.reader.list
+    function e.inbox(answer)
+        e.reader.list = answer and function(self, params)
+            local r = list(self, params)
+            return params.location == "new" and answer(r) or r
+        end or nil
+    end
+    function e.files()
+        local names = {}
+        for i = 1, 3 do names[i] = e.dev.files[e.file("T" .. i)] and "T" .. i or "-" end
+        return table.concat(names, " ")
+    end
+    return e
+end
+
+T.case("an Inbox answer with fewer documents than its count removes nothing that is still there", function()
+    local e = three()
+    e.inbox(function(r) table.remove(r.results, 2) return r end)
+    local r = e.sync()
+    T.truthy(r.ok)
+    T.eq(r.removed, 0)
+    T.eq(e.files(), "T1 T2 T3")
+    T.eq(texts(r), "Reader's answer about the Inbox looked incomplete, so 1 document stays on the device for now.")
+    e.inbox(nil)
+    no_problems(e.sync())
+    T.eq(e.store:get("d2").missing_since, nil)
+end)
+
+T.case("an empty Inbox answer removes nothing that is still there", function()
+    local e = three()
+    e.inbox(function() return { ok = true, results = {}, count = 0 } end)
+    T.eq(e.sync().removed, 0)
+    T.eq(e.files(), "T1 T2 T3")
+end)
+
+T.case("an Inbox emptied on purpose empties the device in the same sync", function()
+    local e = three()
+    e.reader:edit("d1", { location = "archive" })
+    e.reader:edit("d2", { location = "later" })
+    e.reader:edit("d3", { location = "feed" })
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.removed, 3)
+    T.eq(e.files(), "- - -")
+end)
+
+T.case("documents archived on the device itself need no second question", function()
+    local e = three()
+    for i = 1, 3 do e.store:get("d" .. i).edits = { location = "archive" } end
+    local before = #e.reader.calls
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.removed, 3)
+    T.eq(#e.reader.calls, before + 5, "two lists and three updates")
+end)
+
+T.case("a count that means something else blocks nothing: what left goes, what was deleted goes after a day", function()
+    local e = three()
+    e.inbox(function(r) r.count = 1134 return r end)
+    e.reader:edit("d1", { location = "archive" })
+    e.reader:drop("d2")
+    local r = e.sync()
+    T.eq(r.removed, 1)
+    T.eq(e.files(), "- T2 T3")
+    -- Asked again soon after, by an owner who wonders: still there.
+    e.now = e.now + 3600
+    T.eq(e.sync().removed, 0)
+    T.eq(e.files(), "- T2 T3")
+    e.now = e.now + 24 * 3600
+    r = e.sync()
+    no_problems(r)
+    T.eq(r.removed, 1)
+    T.eq(e.files(), "- - T3")
+end)
+
+T.case("Reader answers with nothing at all, twice: nothing leaves and nothing is let go", function()
+    local e = three()
+    e.dev:open(e.file("T1"))
+    e.dev:close()
+    e.dev:highlight(e.file("T1"), "T1")
+    e.store:get("d2").edits = { note = "thoughts" }
+    local list = e.reader.list
+    e.reader.list = function() return { ok = true, results = {}, count = 0 } end
+    for _ = 1, 2 do
+        T.eq(e.sync().removed, 0)
+        T.eq(e.files(), "T1 T2 T3")
+        T.eq(e.store:get("d2").detached, nil)
+    end
+    T.eq(e.store:get("d2").edits.note, "thoughts")
+    -- The clock was set back meanwhile: the day starts again.
+    e.now = e.now - 100 * 24 * 3600
+    T.eq(e.sync().removed, 0)
+    e.now = e.now + 3600
+    T.eq(e.sync().removed, 0)
+    e.reader.list = list
+    e.sync()
+    T.eq(e.reader.docs.d2.notes, "thoughts")
+    T.eq(e.files(), "T1 T2 T3")
+end)
+
+T.case("many documents left in Reader and only one stays: no question asked", function()
+    local e = three()
+    e.reader:edit("d1", { location = "archive" })
+    e.reader:drop("d2")
+    local before = #e.reader.calls
+    local r = e.sync()
+    no_problems(r)
+    T.eq(r.removed, 2)
+    T.eq(#e.reader.calls, before + 2)
+end)

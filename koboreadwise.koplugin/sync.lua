@@ -14,6 +14,7 @@ tests pass a fake Reader account and a fake KOReader side:
   ui         ReaderUI or FileManager, only handed on to kodoc (may be nil)
   progress(text), cancelled()  optional
   log(text)  optional: the trace of a fault in the plugin's own code
+  time()     optional: the device's clock (default os.time)
   only       optional: the id of one document. Then what the owner changed
              in it is sent and nothing else happens: no links, no inbox, no
              download, no file removed, no reading position moved.
@@ -52,6 +53,9 @@ Sync.TITLE_BYTES = 80
 Sync.AUTHOR_BYTES = 40
 -- Bytes of the passage and of Reader's reason kept in rejected.
 Sync.REASON_CHARS = 120
+-- Seconds a document must be missing in Reader before its file goes, when
+-- the Inbox answers are doubtful (left).
+Sync.MISSING = 24 * 3600
 
 -- Why a highlight from Reader is not in the book, by Placement.find's
 -- kinds. The one wording for the report and the menu.
@@ -71,6 +75,7 @@ local function prepare(ctx)
     c.epub = c.epub or require("koboreadwise.epub")
     c.progress = c.progress or function() end
     c.cancelled = c.cancelled or function() return false end
+    c.time = c.time or os.time
     return c
 end
 
@@ -338,9 +343,9 @@ local function send_links(run)
 end
 
 -- Every page of a list; any failure stops the sync, a list cut short
--- being nothing to decide on.
+-- being nothing to decide on. Also returns the largest count Reader gave.
 local function list_all(run, step, params)
-    local out, cursor = {}, nil
+    local out, cursor, count = {}, nil, 0
     repeat
         params.pageCursor = cursor
         local r = request(run, step, function() return run.ctx.api:list(params) end)
@@ -354,14 +359,25 @@ local function list_all(run, step, params)
             stop("bad_reply", "Reader's list repeats a page", step)
         end
         cursor = r.next
+        count = math.max(count, r.count or 0)
     until cursor == nil
-    return out
+    return out, count
 end
 
--- Step 1.
+--[[
+Step 1. Sets run.doubt when the answer may be incomplete: it has fewer
+documents than Reader's own count, or none while several documents of the
+library would have to leave. Nobody has checked what the count means on
+every account, so this only makes remove_left ask about each document.
+]]
 local function list_inbox(run)
     run.ctx.progress("Reading the inbox")
-    for _, doc in ipairs(list_all(run, "list", { location = "new", limit = Sync.PAGE })) do
+    local listed, count = list_all(run, "list", { location = "new", limit = Sync.PAGE })
+    local ids, distinct = {}, 0
+    for _, doc in ipairs(listed) do
+        if type(doc) == "table" and doc.id ~= nil and not ids[doc.id] then
+            ids[doc.id], distinct = true, distinct + 1
+        end
         if type(doc) == "table" and type(doc.id) == "string" and doc.parent_id == nil
                 and doc.category ~= "highlight" and doc.category ~= "note" then
             if not run.inbox[doc.id] then
@@ -372,6 +388,9 @@ local function list_inbox(run)
     end
     for _, doc in ipairs(run.order) do
         local record = run.store:get(doc.id)
+        if record then
+            record.missing_since = nil
+        end
         -- A document Reader had no text for is asked for again once Reader
         -- changed it (it may have been saved a moment before the sync).
         local again = record and record.skipped and record.updated_at ~= doc.updated_at
@@ -379,6 +398,26 @@ local function list_inbox(run)
             run.to_download[#run.to_download + 1] = doc
         end
     end
+    local leaving = 0
+    for id, record in run.store:each() do
+        if record.file and not record.detached and not run.inbox[id] then
+            leaving = leaving + 1
+        end
+    end
+    run.doubt = distinct < count or (#run.order == 0 and leaving > 1)
+end
+
+-- Reader's copy of one document, or nil and whether Reader answered that it
+-- has none (a 400 is no such answer). Asked for once in a sync.
+local function ask(run, step, id)
+    local a = run.asked[id]
+    if not a then
+        local r = request(run, step, function() return run.ctx.api:list{ id = id } end)
+        local copy = r.ok and r.results[1] or nil
+        a = { copy = copy, gone = r.kind == "gone" or (r.ok and copy == nil) }
+        run.asked[id] = a
+    end
+    return a.copy, a.gone
 end
 
 --[[
@@ -818,7 +857,7 @@ local function sync_location(run, id, record, state, update)
     if location then
         add_part(update, "location", location, function()
             edits.location = nil
-            run.moved[id] = true
+            run.moved[id], run.sent_off[id] = true, true
             run.report.sent.moved = run.report.sent.moved + 1
         end)
     end
@@ -912,9 +951,7 @@ local function sync_document(run, id, record)
     -- empty answer means that Reader no longer has it.
     local copy = doc
     if not doc and (record.edits or record.rejected or highlights_wait(record, state)) then
-        local r = request(run, "documents", function() return ctx.api:list{ id = id } end)
-        copy = r.ok and r.results[1] or nil
-        d.gone = r.kind == "gone" or (r.ok and copy == nil)
+        copy, d.gone = ask(run, "documents", id)
     end
     d.there = copy ~= nil
     if not d.gone then
@@ -945,7 +982,7 @@ local function sync_document(run, id, record)
     local note = d.gone and record.edits and record.edits.note
     if trim(note) ~= "" or Highlights.stranded(record.highlights, state and state.highlights, d.gone) then
         run.stranded[id] = true
-    elseif d.gone then
+    elseif d.gone and not run.doubt then
         problem(run, record, "Deleted in Reader")
     end
     if d.gone then
@@ -1077,12 +1114,38 @@ local function detach(run, record)
     record.edits, record.highlights, record.rejected, record.remote_progress = nil, nil, nil, nil
 end
 
+--[[
+Whether a document that is not in the inbox has really left it. In doubt
+(run.doubt) Reader is asked about it by its id: one it places elsewhere has
+left. One it does not know may be deleted, or the answer is as bad as the
+inbox was, so that must stay so for a day: asking twice in a row proves
+nothing.
+]]
+local function left(run, id, record)
+    if not run.doubt or run.sent_off[id] then
+        return true
+    end
+    local copy = ask(run, "remove", id)
+    if copy then
+        record.missing_since = nil
+        return copy.location ~= nil and copy.location ~= "new"
+    end
+    local now = run.ctx.time()
+    if not record.missing_since or record.missing_since > now then
+        record.missing_since = now
+    end
+    return now - record.missing_since >= Sync.MISSING
+end
+
 -- Step 5: only reached when the whole inbox was read and nothing stopped.
 local function remove_left(run)
     local ctx = run.ctx
+    local held = 0
     for id, record in run.store:each() do
         if not record.detached and (not run.inbox[id] or run.moved[id]) then
-            if not record.file then
+            if not left(run, id, record) then
+                held = held + 1
+            elseif not record.file then
                 run.store:forget(id)
             elseif run.stranded[id] then
                 detach(run, record)
@@ -1103,6 +1166,10 @@ local function remove_left(run)
                 end
             end
         end
+    end
+    if held > 0 then
+        problem(run, nil, string.format("Reader's answer about the Inbox looked incomplete, so %d %s on the device for now.",
+            held, held == 1 and "document stays" or "documents stay"))
     end
 end
 
@@ -1183,6 +1250,7 @@ function Sync.run(ctx)
         ctx = ctx, store = ctx.store, report = new_report(),
         inbox = {}, order = {}, to_download = {},
         fetched = {}, fetch_for = {}, confirmed = {}, moved = {}, saved = {}, stranded = {},
+        asked = {}, sent_off = {},
     }
     local ok, err = pcall(ctx.only and send_one or everything, run)
     if not ok then
