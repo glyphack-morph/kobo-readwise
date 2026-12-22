@@ -24,7 +24,9 @@
 #   -- bench: also=ereader-dashboard   the plugin setup.sh put in work/also/
 set -uo pipefail
 
-BENCH="$(cd "$(dirname "$0")" && pwd)"
+# The real path, as on a Kobo: reached through a link, KOReader would keep two
+# notes about one book (one per path), and Reset would not be offered.
+BENCH="$(cd "$(dirname "$0")" && pwd -P)"
 PROJECT="$(dirname "$BENCH")"
 APP="$BENCH/koreader/lib/koreader"
 PLUGIN="$PROJECT/koboreadwise.koplugin"
@@ -66,7 +68,7 @@ done
 
 NAME="$(basename "$SCENARIO" .lua)"
 if [ -n "$HOME_DIR" ]; then
-    RUN="$(mkdir -p "$HOME_DIR" && cd "$HOME_DIR" && pwd)"
+    RUN="$(mkdir -p "$HOME_DIR" && cd "$HOME_DIR" && pwd -P)"
 else
     RUN="$BENCH/work/runs/$NAME-$(date +%Y%m%d-%H%M%S)-$$"
 fi
