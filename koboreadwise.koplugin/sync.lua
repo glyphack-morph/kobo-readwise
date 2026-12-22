@@ -42,9 +42,10 @@ local Sync = {}
 Sync.PAGE = 100
 -- Characters of a passage or a title quoted in a problem line.
 Sync.QUOTE_CHARS = 60
--- Bytes of a file name before ".epub", and of the passage and of Reader's
--- reason kept in rejected.
-Sync.NAME_BYTES = 80
+-- Bytes of the title and of the author in a file name.
+Sync.TITLE_BYTES = 80
+Sync.AUTHOR_BYTES = 40
+-- Bytes of the passage and of Reader's reason kept in rejected.
 Sync.REASON_CHARS = 120
 
 -- Why a highlight from Reader is not in the book, by Placement.find's
@@ -183,29 +184,40 @@ local function same_list(a, b)
     return true
 end
 
---[[
-The file name for a title on a FAT file system: no / \ : * ? " < > | or
-control characters, no leading or trailing dots and spaces, at most
-NAME_BYTES bytes cut at a character boundary, "Untitled" when nothing is
-left. Without ".epub".
-]]
-function Sync.safe_name(title)
-    local name = tostring(title or ""):gsub('[%c/\\:%*%?"<>|]', " "):gsub("%s+", " ")
+-- text as a part of a file name on a FAT file system: no / \ : * ? " < > |
+-- or control characters, no leading or trailing dots and spaces, at most
+-- `bytes` bytes cut at a character boundary. May be empty.
+local function name_part(text, bytes)
     local function strip(s)
         return (s:gsub("^[%. ]+", ""):gsub("[%. ]+$", ""))
     end
-    name = strip(cut_utf8(strip(name), Sync.NAME_BYTES))
-    return name ~= "" and name or "Untitled"
+    local part = tostring(text or ""):gsub('[%c/\\:%*%?"<>|]', " "):gsub("%s+", " ")
+    return strip(cut_utf8(strip(part), bytes))
 end
 
--- folder/<safe name>.epub, with " (2)", " (3)" when the file exists or
--- another record uses that path.
-local function file_path(run, folder, title)
+--[[
+The file name of a document, without ".epub": "{title} From {author}",
+the title alone when there is no author, "Untitled" for no title. Each part
+has its own limit, so a long title does not push the author out.
+]]
+function Sync.file_name(title, author)
+    local name, by = name_part(title, Sync.TITLE_BYTES), name_part(author, Sync.AUTHOR_BYTES)
+    if name == "" then
+        name = "Untitled"
+    end
+    return by == "" and name or name .. " From " .. by
+end
+
+-- folder/<file name>.epub for a new document, with " (2)", " (3)" when the
+-- file exists or another record uses that path. A file that is there keeps
+-- its name for good: kobo-draw's page notes name their book by its path, and
+-- Draw could not open them from its list any more after a rename.
+local function file_path(run, folder, doc)
     local used = {}
     for _, record in run.store:each() do
         if record.file then used[record.file] = true end
     end
-    local base = folder .. "/" .. Sync.safe_name(title)
+    local base = folder .. "/" .. Sync.file_name(doc.title, doc.author)
     local path, n = base .. ".epub", 1
     while used[path] or run.ctx.fs.mode(path) ~= nil do
         n = n + 1
@@ -932,7 +944,7 @@ local function download_one(run, doc, folder, label)
         run.unhandled = true
         return
     end
-    local path = file_path(run, folder, doc.title)
+    local path = file_path(run, folder, doc)
     local built = ctx.epub.build{
         html = full.html_content, id = doc.id, title = doc.title, author = doc.author,
         source_url = doc.source_url, site_name = doc.site_name, language = doc.language,

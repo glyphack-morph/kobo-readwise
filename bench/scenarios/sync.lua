@@ -38,7 +38,7 @@ for _, id in ipairs({ "doc_small_tools", "doc_cafe", "doc_canal", "doc_email" })
     B.check(rec and rec.file and exists(rec.file), id .. " has its file")
     files[id] = rec.file
 end
-B.eq(files.doc_cafe:match("[^/]*$"), "Notes from a Café in Lyon.epub", "named by its title")
+B.eq(files.doc_cafe:match("[^/]*$"), "Notes from a Café in Lyon From Jules Exemple.epub", "named by its title and author")
 for _, id in ipairs({ "doc_video", "doc_later", "doc_archived", "doc_feed" }) do
     B.eq(record(id), nil, id .. " is not on the device")
 end

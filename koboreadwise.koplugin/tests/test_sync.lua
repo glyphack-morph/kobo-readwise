@@ -89,7 +89,7 @@ T.case("first sync: downloads the inbox, imports Reader's highlights as pending,
     T.eq(r.taken.highlights, 1)
     T.eq(r.pending, 1)
     local rec = e.store:get("d1")
-    T.eq(rec.file, FOLDER .. "/First a b.epub")
+    T.eq(rec.file, FOLDER .. "/First a b From Ann.epub")
     T.eq(rec.author, "Ann")
     T.same(rec.tags, { "Work", "art" })
     T.eq(rec.note, "doc note")
@@ -596,26 +596,37 @@ T.case("no_content is recorded as skipped once; another build failure is tried a
     T.eq(e.store:get("d1"), nil)
 end)
 
-T.case("file names: safe for FAT, at most 80 bytes, numbered when taken", function()
-    T.eq(Sync.safe_name('a/b\\c:d*e?f"g<h>i|j'), "a b c d e f g h i j")
-    T.eq(Sync.safe_name("  ..Dots and spaces.. "), "Dots and spaces")
-    T.eq(Sync.safe_name("tab\there\1"), "tab here")
-    T.eq(Sync.safe_name("..."), "Untitled")
-    T.eq(Sync.safe_name(nil), "Untitled")
-    local long = string.rep("\195\169", 50) -- 100 bytes of e acute
-    local s = Sync.safe_name(long)
-    T.eq(#s, 80)
-    T.eq(s, string.rep("\195\169", 40))
-    local odd = "a" .. string.rep("\195\169", 50)
-    T.eq(#Sync.safe_name(odd), 79, "not cut inside a character")
-    T.eq(Sync.safe_name(string.rep("x", 79) .. " y"), string.rep("x", 79), "no trailing space after the cut")
+T.case("file names: title From author, safe for FAT, each part with its own limit, numbered when taken", function()
+    local name = Sync.file_name
+    T.eq(name("Slow Water", "Ann Lee"), "Slow Water From Ann Lee")
+    T.eq(name('a/b\\c:d*e?"f', 'g<h>i|j'), "a b c d e f From g h i j")
+    T.eq(name("  ..Dots and spaces.. ", " . Ann . "), "Dots and spaces From Ann")
+    T.eq(name("tab\there\1"), "tab here")
+    for _, nobody in ipairs({ "", "  ", "...", ". ." }) do
+        T.eq(name("Title", nobody), "Title", "no author")
+    end
+    T.eq(name("..."), "Untitled")
+    T.eq(name(nil, nil), "Untitled")
+    T.eq(name(nil, "Ann"), "Untitled From Ann")
+    local e_acute = "\195\169"
+    T.eq(name(e_acute:rep(50), e_acute:rep(50)), e_acute:rep(40) .. " From " .. e_acute:rep(20))
+    T.eq(name("a" .. e_acute:rep(50)), "a" .. e_acute:rep(39), "not cut inside a character")
+    T.eq(name(string.rep("x", 79) .. " y", string.rep("z", 39) .. " y"),
+        string.rep("x", 79) .. " From " .. string.rep("z", 39), "no trailing space after the cut")
     local e = setup()
-    e.dev.files[FOLDER .. "/Same.epub"] = "a file of the owner"
-    e.reader:add_doc{ id = "d1", title = "Same" }
-    e.reader:add_doc{ id = "d2", title = "Same" }
+    e.dev.files[FOLDER .. "/Same From Ann.epub"] = "a file of the owner"
+    e.reader:add_doc{ id = "d1", title = "Same", author = "Ann" }
+    e.reader:add_doc{ id = "d2", title = "Same", author = "Ann" }
+    e.reader:add_doc{ id = "d3", title = "Same" }
     no_problems(e.sync())
-    T.eq(e.store:get("d1").file, FOLDER .. "/Same (2).epub")
-    T.eq(e.store:get("d2").file, FOLDER .. "/Same (3).epub")
+    T.eq(e.store:get("d1").file, FOLDER .. "/Same From Ann (2).epub")
+    T.eq(e.store:get("d2").file, FOLDER .. "/Same From Ann (3).epub")
+    T.eq(e.store:get("d3").file, FOLDER .. "/Same.epub")
+    -- A file on the device keeps its name whatever changes in Reader.
+    e.reader:edit("d3", { title = "Other", author = "Bob" })
+    no_problems(e.sync())
+    T.eq(e.store:get("d3").title, "Other")
+    T.eq(e.store:get("d3").file, FOLDER .. "/Same.epub")
 end)
 
 T.case("cursor: a new document older than the cursor is fetched from its created_at", function()
