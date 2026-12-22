@@ -4,7 +4,10 @@ Not a scenario: the helpers the sync scenarios share.
 
 L.setup()            builds the Readwise menu once (the plugin makes its
                      shared state then), points the plugin at the stand-in
-                     and returns the file browser's plugin instance
+                     and returns the file browser's plugin instance. The
+                     plugin is told Wi-Fi is off (this build says it is
+                     always on), so changes wait for a sync; with
+                     L.online = true they are sent at once
 L.sync(name)         taps Readwise > Sync in the real menu of what is on
                      screen, waits for the report, screenshots it, closes
                      it; returns the report and the text shown
@@ -92,6 +95,7 @@ return function(B)
         assert(p.shared.settings:set("token", B.token))
         assert(p.shared.settings:set("api_base", B.server))
         assert(p.shared.settings:set("cafile", B.cafile))
+        p.shared.online = function() return L.online == true end
         first_plugin = p
         return p
     end

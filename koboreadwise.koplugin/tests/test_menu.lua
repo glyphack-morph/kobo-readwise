@@ -52,6 +52,8 @@ local function plugin(opts)
         library = KO.temp_dir() .. "/library.json",
         fs = fake_fs(opts.files),
         net = web.net,
+        online = function() return p.online == true end,
+        current = function() return p end,
         make_dir = function(path)
             if opts.no_folder then
                 return nil, "read-only file system"
@@ -306,6 +308,8 @@ T.case("with a book of the library open the menu has its Tags, Note, Archive and
     local p = reading{ tags = { "physics", "essay" } }
     T.same(texts(Menu.items(p)), { "Library", "Sync", "Tags: physics, essay", "Note", "Archive at the next sync",
         "Move to Later at the next sync", "Highlights not placed: none", "Settings" })
+    p.online = true
+    T.same({ unpack(texts(Menu.document_items(p)), 3) }, { "Archive in Reader now", "Move to Later in Reader now" })
     -- Another book, not from the library: no such entries.
     p.ui = { document = { file = "/mnt/onboard/Books/novel.epub" } }
     T.same(texts(Menu.items(p)), { "Library", "Sync", "Highlights not placed: none", "Settings" })
@@ -401,6 +405,30 @@ T.case("Archive and Move to Later: one at a time, a second tap takes it back", f
     T.falsy(archive.checked_func())
     later.callback()
     T.eq(store:get("doc1").edits, nil)
+end)
+
+T.case("every change of a document is saved first, then handed on to be sent", function()
+    local p, store = reading{ tags = { "physics" } }
+    local sent = {}
+    local send_now = SyncUI.send_now
+    SyncUI.send_now = function(plugin_, id)
+        T.eq(plugin_, p)
+        local codec = require("koboreadwise.jsoncodec")
+        local f = assert(io.open(p.shared.library, "rb"))
+        sent[#sent + 1] = { id = id, edits = codec.decode(f:read("*a")).records.doc1.edits }
+        f:close()
+    end
+    Menu.tags_menu(p)[3].callback()
+    Menu.document_items(p)[3].callback()
+    Menu.edit_note(p)
+    top().typed = "A thought."
+    top().buttons[1][2].callback()
+    SyncUI.send_now = send_now
+    T.same(sent, {
+        { id = "doc1", edits = { tags = { "physics", "work" } } },
+        { id = "doc1", edits = { tags = { "physics", "work" }, location = "archive" } },
+        { id = "doc1", edits = { tags = { "physics", "work" }, location = "archive", note = "A thought." } },
+    })
 end)
 
 T.case("Highlights not placed: counted in the menu, listed by document with the reason", function()

@@ -2,8 +2,10 @@
 Sync on the screen: Wi-Fi, then the sync engine (sync.lua) with a message
 that follows it and can stop it, then a report. Also what happens when a
 book of the library is opened: a position taken from Reader is jumped to
-and highlights that waited for the book are placed. SyncUI.engine is the
-one way into the engine, also for the sync before sleep (sleep.lua).
+and highlights that waited for the book are placed. And what the owner
+changes in a document while Wi-Fi is on is sent soon after
+(SyncUI.send_soon). SyncUI.engine is the one way into the engine, also for
+the sync before sleep (sleep.lua).
 
 The engine blocks the screen while it talks to Readwise. It runs inside
 KOReader's Trapper, which shows each progress line and, when the message
@@ -16,10 +18,13 @@ the library file (store.lua), and, in tests, `https` and `zip`.
 The access token is a secret: no text made here holds it.
 ]]
 
+local Device = require("device")
 local PluginShare = require("pluginshare")
 local Trapper = require("ui/trapper")
+local UIManager = require("ui/uimanager")
 local ffiUtil = require("ffi/util")
 local logger = require("logger")
+local time = require("ui/time")
 local T = ffiUtil.template
 local _ = require("gettext")
 
@@ -34,6 +39,22 @@ SyncUI.PICTURE_DEADLINE = 30
 -- Seconds between two looks at Cancel while Readwise asks for a pause (a
 -- tap is only seen between two naps).
 SyncUI.WAIT_STEP = 2
+
+-- Sending what the owner just changed, in seconds: after a choice in the
+-- menu, without a touch after a change in the book, until the next look
+-- while something else is on the screen, for one request (the screen
+-- stands still meanwhile), and without a try of its own after one that
+-- failed.
+SyncUI.AT_ONCE = 0.5
+SyncUI.UNTOUCHED = 4
+SyncUI.LOOK_AGAIN = 2
+SyncUI.SEND_DEADLINE = 10
+SyncUI.LEAVE_ALONE = 600
+
+-- Seconds since the device started, also while its clock is set.
+function SyncUI.now()
+    return time.to_number(UIManager:getElapsedTimeSinceBoot())
+end
 
 -- The Reader API for this plugin's settings, or nil and why. hooks: wait,
 -- the function the API calls to sit out a "too many requests" answer, and
@@ -108,7 +129,8 @@ end
 
 --[[
 What the sync engine works with (sync.lua's ctx), or nil and what to tell
-the owner. hooks: progress, cancelled, wait, deadline (all optional).
+the owner. hooks: progress, cancelled, wait, deadline, and only, the one
+document to sync (all optional).
 ]]
 function SyncUI.context(plugin, hooks)
     hooks = hooks or {}
@@ -157,6 +179,7 @@ function SyncUI.context(plugin, hooks)
         progress = hooks.progress,
         cancelled = hooks.cancelled,
         log = function(text) logger.warn("koboreadwise: sync:", text) end,
+        only = hooks.only,
     }
 end
 
@@ -184,9 +207,10 @@ function SyncUI.engine(plugin, hooks)
     local ok, report = xpcall(function() return require("koboreadwise.sync").run(ctx) end, debug.traceback)
     running = false
     PluginShare.pause_auto_suspend = paused
-    -- Files came and went: the file browser shows them.
+    -- Files came and went, unless it was one document: the file browser
+    -- shows them.
     local chooser = plugin.ui and plugin.ui.file_chooser
-    if chooser and chooser.refreshPath then
+    if not ctx.only and chooser and chooser.refreshPath then
         chooser:refreshPath()
     end
     if not ok then
@@ -367,6 +391,11 @@ function SyncUI.run(plugin)
     })
 end
 
+-- What the engine's parts without a network need.
+local function offline_context(plugin, store)
+    return { store = store, kodoc = require("koboreadwise.kodoc"), fs = plugin.shared.fs, ui = plugin.ui }
+end
+
 -- A book was opened (plugin.ui is the reader): when it is one of the
 -- library's, jump to a position taken from Reader and place the
 -- highlights that waited for it. No network.
@@ -377,12 +406,127 @@ function SyncUI.opened(plugin)
     end
     -- Only what these two need: opening a book must not depend on the
     -- network settings or the zip writer.
-    local ctx = { store = store, kodoc = require("koboreadwise.kodoc"), ui = plugin.ui }
+    local ctx = offline_context(plugin, store)
     local Sync = require("koboreadwise.sync")
     if Sync.apply_position(ctx, record.id) then
         Dialogs.notice(_("Moved to your place in Reader."))
     end
     Sync.place_pending(ctx, record.id)
+end
+
+--[[
+Sending what the owner changed while Wi-Fi is on. The change is kept in
+the library or the book first, as always, so nothing depends on this: what
+is not sent here waits for the next Sync. Wi-Fi is never turned on for it.
+
+The screen stands still during a request. So it waits until the reader or
+the file browser is on top, not a menu, a dialog or another plugin's page,
+and what was not asked for in the menu also waits until nobody touched the
+screen for a few seconds: a pen that writes meanwhile must not lose a
+stroke.
+]]
+
+-- The documents to send, by id, true when the owner chose something in the
+-- menu and is told how it went; the scheduled look at them; whether the
+-- screen was touched since the last look; until when nothing is sent
+-- unasked.
+local queue, look, touched, leave_alone_until = {}, nil, false, 0
+
+-- Notes every touch, before any plugin takes it for itself.
+local watching = false
+local function watch_touches()
+    if not watching and Device.input and Device.input.registerEventAdjustHook then
+        watching = true
+        Device.input:registerEventAdjustHook(function() touched = true end)
+    end
+end
+
+local function send(plugin, id, asked)
+    local store = SyncUI.store(plugin)
+    local function waiting()
+        return require("koboreadwise.sync").waiting(offline_context(plugin, store), id)
+    end
+    if not store or not waiting() then
+        return
+    end
+    local close = asked and Dialogs.busy(_("Sending to Readwise…"))
+    local report = SyncUI.engine(plugin, { only = id, deadline = SyncUI.SEND_DEADLINE })
+    if close then
+        close()
+    end
+    local sent = report and report.ok and not waiting()
+    if not sent then
+        leave_alone_until = SyncUI.now() + SyncUI.LEAVE_ALONE
+    end
+    if asked then
+        Dialogs.notice(sent and _("Sent to Readwise.") or _("Not sent. It waits for the next Sync."))
+    end
+end
+
+local schedule
+
+local function send_queue(plugin)
+    if not plugin.shared.settings:has_token() or not plugin.shared.online() then
+        queue = {}
+        return
+    end
+    local asked = false
+    for __, told in pairs(queue) do
+        asked = asked or told
+    end
+    if running or UIManager:getTopmostVisibleWidget() ~= plugin.ui then
+        schedule(plugin, SyncUI.LOOK_AGAIN)
+        return
+    elseif touched and not asked then
+        schedule(plugin, SyncUI.UNTOUCHED)
+        return
+    end
+    local ids = queue
+    queue = {}
+    local open = SyncUI.open_record(plugin)
+    if open and not ids[open.id] then
+        ids[open.id] = false
+    end
+    for id, told in pairs(ids) do
+        if told or SyncUI.now() >= leave_alone_until then
+            send(plugin, id, told)
+        end
+    end
+end
+
+function schedule(plugin, seconds)
+    if look then
+        UIManager:unschedule(look)
+    end
+    touched = false
+    look = function()
+        look = nil
+        -- The screens may have changed since: the newest instance has them.
+        local current = plugin.shared.current()
+        if current then
+            current:guarded(false, function() send_queue(current) end)
+        end
+    end
+    UIManager:scheduleIn(seconds, look)
+end
+
+-- The owner chose something for a document in the menu.
+function SyncUI.send_now(plugin, id)
+    queue[id] = true
+    schedule(plugin, SyncUI.AT_ONCE)
+end
+
+-- The owner changed a highlight of the open book, or turned a page. The
+-- second is there because KOReader tells nobody when a note is changed.
+function SyncUI.send_soon(plugin, changed)
+    local record = changed and SyncUI.open_record(plugin)
+    if record then
+        queue[record.id] = queue[record.id] or false
+    end
+    if record or not (changed or look) then
+        watch_touches()
+        schedule(plugin, SyncUI.UNTOUCHED)
+    end
 end
 
 return SyncUI

@@ -13,10 +13,12 @@ reader's share:
   make_dir  function(path): true, or nil and why
   wifi      function(text, fn, failed): runs fn once Wi-Fi is connected
             (UpdateUI.when_connected)
+  online    function(): true while Wi-Fi is on and connected
+  current   function(): the newest plugin instance, or nil
 
 What the owner changes for the open document (tags, note, Archive, Move
-to Later) is kept in its record as `edits` and sent by the next sync, so
-all of it works offline.
+to Later) is kept in its record as `edits`, so all of it works offline. It
+is sent at once when Wi-Fi is on, else by the next sync.
 
 The access token is a secret: no text made here holds it.
 ]]
@@ -179,12 +181,12 @@ local function same_list(a, b)
 end
 
 --[[
-Keeps what the owner changed for a document until the next sync. key is
+Keeps what the owner changed for a document until Reader has it. key is
 "tags" (a list of names), "note" or "location" ("archive", "later"); nil,
 or the value Reader already has, takes the edit back. Says so when the
 library cannot be written, and returns whether it was.
 ]]
-function Menu.set_edit(store, record, key, value)
+function Menu.set_edit(plugin, store, record, key, value)
     if key == "tags" and value then
         table.sort(value)
         local known = { unpack(record.tags or {}) }
@@ -200,7 +202,9 @@ function Menu.set_edit(store, record, key, value)
     record.edits = next(edits) and edits or nil
     store:put(record)
     local saved, why = store:save()
-    if not saved then
+    if saved then
+        SyncUI.send_now(plugin, record.id)
+    else
         Dialogs.tell(T(_("The change could not be saved: %1"), tostring(why)))
     end
     return saved
@@ -246,7 +250,7 @@ function Menu.tags_menu(plugin)
         if on then
             tags[#tags + 1] = tag
         end
-        Menu.set_edit(store, record, "tags", tags)
+        Menu.set_edit(plugin, store, record, "tags", tags)
     end
     local function has(tag)
         local record = Menu.open_record(plugin)
@@ -311,7 +315,7 @@ function Menu.edit_note(plugin)
         text = note,
         multiline = true,
         save = function(text)
-            return Menu.set_edit(store, record, "note", text) or nil
+            return Menu.set_edit(plugin, store, record, "note", text) or nil
         end,
     }
 end
@@ -333,23 +337,23 @@ function Menu.document_items(plugin)
         note_item.separator = true
         return { note_item }
     end
-    local function location_item(text, value)
+    local function location_item(now, later, value)
         local function chosen()
             local record = Menu.open_record(plugin)
             return record ~= nil and record.edits ~= nil and record.edits.location == value
         end
         return {
-            text = text,
+            text_func = function() return plugin.shared.online() and now or later end,
             checked_func = chosen,
             callback = function()
                 local record, store = Menu.open_record(plugin)
                 if record then
-                    Menu.set_edit(store, record, "location", not chosen() and value or nil)
+                    Menu.set_edit(plugin, store, record, "location", not chosen() and value or nil)
                 end
             end,
         }
     end
-    local later = location_item(_("Move to Later at the next sync"), "later")
+    local later = location_item(_("Move to Later in Reader now"), _("Move to Later at the next sync"), "later")
     later.separator = true
     return {
         {
@@ -364,7 +368,7 @@ function Menu.document_items(plugin)
             sub_item_table_func = function() return Menu.tags_menu(plugin) end,
         },
         note_item,
-        location_item(_("Archive at the next sync"), "archive"),
+        location_item(_("Archive in Reader now"), _("Archive at the next sync"), "archive"),
         later,
     }
 end

@@ -355,3 +355,183 @@ T.case("opening a book of the library: Reader's position is jumped to with a not
     with_engine(engine, function() SyncUI.opened(p) end)
     T.same(calls, {})
 end)
+
+-- Sending at once. The engine here is a stand-in with one switch per
+-- document: s.waiting[id], taken away by a run unless s.fails.
+local function sending(opts)
+    local p = plugin(opts)
+    local s = { p = p, waiting = {}, runs = {}, online = true }
+    p.shared.online = function() return s.online end
+    p.shared.current = function() return p end
+    p.guarded = function(_, _, action) action() end
+    p.ui = { document = { file = "/mnt/onboard/Readwise/One.epub" } }
+    KO.ui = p.ui
+    local store = SyncUI.store(p)
+    store:put({ id = "d1", file = "/mnt/onboard/Readwise/One.epub", title = "One" })
+    store:put({ id = "d2", file = "/mnt/onboard/Readwise/Two.epub", title = "Two" })
+    s.engine = {
+        waiting = function(ctx, id)
+            T.eq(ctx.store, store)
+            T.eq(ctx.ui, p.ui)
+            return s.waiting[id] == true
+        end,
+        run = function(ctx)
+            T.truthy(ctx.only, "one document, never a whole sync")
+            T.eq(ctx.api.deadline, SyncUI.SEND_DEADLINE)
+            s.runs[#s.runs + 1] = ctx.only
+            s.said_meanwhile = KO.top() and KO.top().text
+            if s.fails then
+                return report{ ok = false, stopped = { kind = "connect" } }
+            end
+            s.waiting[ctx.only] = nil
+            return report()
+        end,
+    }
+    function s.run(fn, seconds)
+        with_engine(s.engine, function()
+            fn()
+            KO.run(seconds)
+        end)
+    end
+    return s
+end
+
+T.case("a choice in the menu is sent at once, and said", function()
+    local s = sending()
+    s.waiting.d1 = true
+    s.run(function() SyncUI.send_now(s.p, "d1") end, 1)
+    T.same(s.runs, { "d1" })
+    T.eq(s.said_meanwhile, "Sending to Readwise…")
+    T.eq(#KO.shown, 1)
+    T.eq(KO.top().text, "Sent to Readwise.")
+    T.eq(s.p.refreshed, 0)
+    T.eq(s.p.wifi_text, nil, "Wi-Fi is never asked for")
+    T.eq(s.p.shared.settings:get("last_sync").tried, nil, "it is no sync")
+end)
+
+T.case("nothing is sent without Wi-Fi, without a token, or when the choice was taken back", function()
+    for _, prepare in ipairs({
+        function(s) s.online = false end,
+        function(s) s.p.shared.settings:set("token", nil) end,
+        function(s) s.waiting.d1 = nil end,
+    }) do
+        local s = sending()
+        s.waiting.d1 = true
+        prepare(s)
+        s.run(function()
+            SyncUI.send_now(s.p, "d1")
+            SyncUI.send_soon(s.p, true)
+        end)
+        T.eq(#s.runs, 0)
+        T.eq(#KO.shown, 0)
+        T.eq(#KO.tasks, 0, "and it is not looked at again")
+    end
+end)
+
+T.case("several tags in an open menu are sent together, once the menu is closed", function()
+    local s = sending()
+    s.waiting.d1 = true
+    local menu = { kind = "menu" }
+    UIManager:show(menu)
+    s.run(function()
+        SyncUI.send_now(s.p, "d1")
+        KO.run(3)
+        SyncUI.send_now(s.p, "d1")
+        KO.run(30)
+        T.eq(#s.runs, 0)
+        UIManager:close(menu)
+    end, 3)
+    T.same(s.runs, { "d1" })
+end)
+
+T.case("a highlight is sent by itself, silently, a few seconds after the last touch", function()
+    local s = sending()
+    s.waiting.d1 = true
+    s.run(function()
+        SyncUI.send_soon(s.p, true)
+        -- A pen that writes: nothing may stop the screen.
+        for _ = 1, 20 do
+            KO.run(1)
+            KO.touch()
+        end
+        T.eq(#s.runs, 0)
+        KO.run(SyncUI.UNTOUCHED * 2)
+    end)
+    T.same(s.runs, { "d1" })
+    T.eq(#KO.shown, 0)
+    T.eq(#KO.tasks, 0)
+end)
+
+T.case("a changed note, which KOReader tells nobody about, is found after a page turn", function()
+    local s = sending()
+    s.waiting.d1 = true
+    s.run(function()
+        SyncUI.send_soon(s.p, false)
+        KO.run(3)
+        -- More pages do not put it off.
+        SyncUI.send_soon(s.p, false)
+        KO.run(1.5)
+        T.same(s.runs, { "d1" })
+    end)
+    s.run(function() SyncUI.send_soon(s.p, false) end)
+    T.eq(#s.runs, 1, "nothing waits: nothing is asked of Reader")
+end)
+
+T.case("a highlight in a book closed right after is still sent; one in another book is none of ours", function()
+    local s = sending()
+    s.waiting.d1 = true
+    s.run(function()
+        SyncUI.send_soon(s.p, true)
+        s.p.ui = { file_chooser = {} }
+        KO.ui = s.p.ui
+    end)
+    T.same(s.runs, { "d1" })
+    s = sending()
+    s.p.ui.document.file = "/mnt/onboard/Books/novel.epub"
+    s.run(function() SyncUI.send_soon(s.p, true) end)
+    T.eq(#s.runs, 0)
+end)
+
+T.case("what cannot be sent waits, is said for a choice in the menu, and is left alone for a while", function()
+    local s = sending()
+    s.waiting.d1, s.fails = true, true
+    s.run(function() SyncUI.send_soon(s.p, true) end)
+    T.eq(#s.runs, 1)
+    T.eq(#KO.shown, 0, "silent")
+    s.run(function() SyncUI.send_soon(s.p, true) end)
+    s.run(function() SyncUI.send_soon(s.p, false) end)
+    T.eq(#s.runs, 1, "not tried at every page")
+    s.run(function() SyncUI.send_now(s.p, "d1") end)
+    T.eq(#s.runs, 2, "the owner's own choice is")
+    T.eq(KO.top().text, "Not sent. It waits for the next Sync.")
+    UIManager:close(KO.top())
+    s.fails = false
+    KO.run(SyncUI.LEAVE_ALONE)
+    s.run(function() SyncUI.send_soon(s.p, false) end)
+    T.eq(#s.runs, 3, "tried again later")
+    T.eq(s.waiting.d1, nil)
+end)
+
+T.case("while a sync runs nothing else is sent; after it, what still waits is", function()
+    local s = sending()
+    s.waiting.d1 = true
+    local during
+    with_engine({
+        waiting = s.engine.waiting,
+        run = function(ctx)
+            if ctx.only then
+                return s.engine.run(ctx)
+            end
+            SyncUI.send_now(s.p, "d1")
+            KO.run(10)
+            during = #s.runs
+            return report()
+        end,
+    }, function()
+        SyncUI.run(s.p)
+        UIManager:close(KO.top())
+        KO.run()
+    end)
+    T.eq(during, 0)
+    T.same(s.runs, { "d1" })
+end)

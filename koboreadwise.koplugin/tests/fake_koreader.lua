@@ -24,6 +24,8 @@ dialogs.lua, sync_ui.lua, sleep.lua), for tests under plain LuaJIT.
                              -- seconds it needs (nil: never); refuse, what
                              -- enableWifi returns instead of starting; ons
                              -- and offs count the calls
+  KO.ui                      -- the reader or file browser under KO.shown
+  KO.touch()                 -- the owner touches the screen
   KO.with_engine(engine, fn) -- runs fn with `engine` as the sync engine
 
 The stand-ins are in package.loaded only while the modules load, so other
@@ -72,6 +74,7 @@ function UIManager:unschedule(fn)
     end
     return found
 end
+function UIManager:getTopmostVisibleWidget() return KO.shown[#KO.shown] or KO.ui end
 function UIManager:getElapsedTimeSinceBoot() return KO.clock end
 function UIManager:preventStandby() KO.standby = KO.standby + 1 end
 function UIManager:allowStandby() KO.standby = KO.standby - 1 end
@@ -98,7 +101,13 @@ function KO.run(seconds)
     end
 end
 
-local Device = {}
+local touch_hooks = {}
+function KO.touch()
+    for _, hook in ipairs(touch_hooks) do hook() end
+end
+
+local Device = { input = {} }
+function Device.input:registerEventAdjustHook(hook) touch_hooks[#touch_hooks + 1] = hook end
 function Device:getPowerDevice()
     return {
         getCapacity = function() return self.battery end,
@@ -200,6 +209,7 @@ function KO.reset()
     KO.shown, KO.repaints, KO.slept = {}, 0, 0
     Trapper.infos, Trapper.dismiss_at, Trapper.paused, Trapper.resets = {}, nil, nil, 0
     KO.PluginShare.pause_auto_suspend = nil
+    KO.ui = nil
     KO.clock, KO.tasks, KO.standby = 1000, {}, 0
     Device.screen_saver_mode, Device.is_cover_closed = false, false
     Device.battery, Device.charging = 80, false

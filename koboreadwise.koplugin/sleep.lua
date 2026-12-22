@@ -35,10 +35,10 @@ local InfoMessage = require("ui/widget/infomessage")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
-local time = require("ui/time")
 local _ = require("gettext")
 
 local SyncUI = require("koboreadwise.sync_ui")
+local now = SyncUI.now
 
 local Sleep = {}
 
@@ -65,10 +65,6 @@ Sleep.RELEASE_TURNS = 10
 -- The handler this module replaced, the function that gives the newest
 -- plugin instance, and the sync under way.
 local original, current, running
-
-local function now()
-    return time.to_number(UIManager:getElapsedTimeSinceBoot())
-end
 
 -- Seconds since `at`; long ago when it is not known or the clock was set
 -- back since.

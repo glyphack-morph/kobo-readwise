@@ -29,6 +29,13 @@ local function network()
     return { socket = require("socket"), ssl = ssl }
 end
 
+-- The newest plugin instance, the one whose screens are there: KOReader
+-- makes a new one on every switch between the file browser and a book.
+local newest
+local function current()
+    return newest
+end
+
 -- What the file browser's instance and the reader's share, made once per
 -- KOReader start, when first needed (see menu.lua for the fields).
 local shared
@@ -48,13 +55,14 @@ local function share()
         net = network(),
         make_dir = function(path) return util.makePath(path) end,
         wifi = require("koboreadwise.update_ui").when_connected,
+        online = function()
+            local NetworkMgr = require("ui/network/manager")
+            return NetworkMgr:isWifiOn() and NetworkMgr:isConnected()
+        end,
+        current = current,
     }
     return shared
 end
-
--- The newest plugin instance, the one whose screens are there: KOReader
--- makes a new one on every switch between the file browser and a book.
-local newest
 
 -- Puts the Readwise entry at the top of the Tools tab, in the file browser
 -- and in the reader. Draw (kobo-draw) puts itself first the same way, so
@@ -88,7 +96,7 @@ function Readwise:init()
     pcall(self.add_link_button, self)
     newest = self
     local ok, err = pcall(function()
-        require("koboreadwise.sleep").install(function() return newest end)
+        require("koboreadwise.sleep").install(current)
     end)
     if not ok then
         logger.err("koboreadwise: no sync before sleep:", err)
@@ -168,6 +176,15 @@ function Readwise:onReaderReady()
             self:guarded(false, function() require("koboreadwise.sync_ui").opened(self) end)
         end
     end)
+end
+
+-- What the owner changes in a book is sent soon after when Wi-Fi is on.
+function Readwise:onAnnotationsModified()
+    self:guarded(false, function() require("koboreadwise.sync_ui").send_soon(self, true) end)
+end
+
+function Readwise:onPageUpdate()
+    self:guarded(false, function() require("koboreadwise.sync_ui").send_soon(self, false) end)
 end
 
 function Readwise:addToMainMenu(menu_items)

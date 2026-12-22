@@ -14,8 +14,13 @@ tests pass a fake Reader account and a fake KOReader side:
   ui         ReaderUI or FileManager, only handed on to kodoc (may be nil)
   progress(text), cancelled()  optional
   log(text)  optional: the trace of a fault in the plugin's own code
+  only       optional: the id of one document. Then what the owner changed
+             in it is sent and nothing else happens: no links, no inbox, no
+             download, no file removed, no reading position moved.
 
 Sync.run(ctx) -> report (see new_report)
+Sync.waiting(ctx, id) -> true when the owner changed something in that
+             document that Reader does not have yet
 Sync.place_pending(ctx, id) -> { placed, unplaced }
 Sync.apply_position(ctx, id) -> true when it went to another page
 The last two are what also happens when a book is opened; they never
@@ -392,8 +397,9 @@ local function fetch_highlights(run)
             since, since_s = created_at, s
         end
     end
+    local only = run.ctx.only
     for id, record in run.store:each() do
-        if record.file and not record.detached and record.highlights_fetched ~= true then
+        if record.file and not record.detached and record.highlights_fetched ~= true and (not only or id == only) then
             cover(id, record.created_at)
         end
     end
@@ -887,7 +893,9 @@ local function sync_document(run, id, record)
     run.open_file = nil
     if not d.gone then
         local update = {}
-        sync_position(run, record, doc, state, update)
+        if not ctx.only then
+            sync_position(run, record, doc, state, update)
+        end
         sync_edits(run, record, copy, update)
         sync_location(run, id, record, state, update)
         send_update(run, d, id, record, update)
@@ -914,7 +922,7 @@ local function sync_documents(run)
     for id, record in run.store:each() do
         if record.detached then
             if run.ctx.fs.mode(record.file) == nil then run.store:forget(id) end
-        elseif record.file and not record.removed then
+        elseif record.file and not record.removed and (not run.ctx.only or id == run.ctx.only) then
             ids[#ids + 1] = id
         end
     end
@@ -1087,6 +1095,48 @@ local function count_waiting(run)
     end
 end
 
+-- Whether the owner changed the document's tags, note or place, and whether
+-- the highlights, since Reader last had them. A document that is not on the
+-- device, or not synced any more, has nothing to send.
+local function waits(ctx, id)
+    local record = ctx.store:get(id)
+    if not record or record.detached or not record.file or ctx.fs.mode(record.file) == nil then
+        return false, false
+    end
+    local state = ctx.kodoc.read(ctx.ui, record.file)
+    return record.edits ~= nil, state.ok and highlights_wait(record, state)
+end
+
+function Sync.waiting(ctx, id)
+    local edits, highlights = waits(prepare(ctx), id)
+    return edits or highlights
+end
+
+-- The steps for ctx.only: step 3 for that document, which asks Reader for
+-- it, after Reader's changed highlights, so that a note changed on both
+-- sides is merged here too.
+local function send_one(run)
+    local edits, highlights = waits(run.ctx, run.ctx.only)
+    if highlights then
+        fetch_highlights(run)
+    end
+    if edits or highlights then
+        sync_documents(run)
+    end
+end
+
+local function everything(run)
+    send_links(run)
+    list_inbox(run)
+    fetch_highlights(run)
+    sync_documents(run)
+    download(run)
+    check_cancel(run, "remove")
+    remove_left(run)
+    finish_cursor(run)
+    save(run)
+end
+
 function Sync.run(ctx)
     ctx = prepare(ctx)
     local run = {
@@ -1094,17 +1144,7 @@ function Sync.run(ctx)
         inbox = {}, order = {}, to_download = {},
         fetched = {}, fetch_for = {}, confirmed = {}, moved = {}, saved = {}, stranded = {},
     }
-    local ok, err = pcall(function()
-        send_links(run)
-        list_inbox(run)
-        fetch_highlights(run)
-        sync_documents(run)
-        download(run)
-        check_cancel(run, "remove")
-        remove_left(run)
-        finish_cursor(run)
-        save(run)
-    end)
+    local ok, err = pcall(ctx.only and send_one or everything, run)
     if not ok then
         if type(err) ~= "table" or not err.sync_stop then
             error(err, 0)

@@ -1,8 +1,8 @@
 # kobo-readwise
 
-A KOReader plugin that keeps your Readwise Reader inbox on the e-reader and syncs both ways: reading position, highlights with their notes, document tags, the document note, and "finished" (archived in Reader). You read offline; one Sync does everything when you are online.
+A KOReader plugin that keeps your Readwise Reader inbox on the e-reader and syncs both ways: reading position, highlights with their notes, document tags, the document note, and "finished" (archived in Reader). You read offline; one Sync does everything when you are online, by hand or once a day when the Kobo goes to sleep.
 
-Status: since v0.2.0 the plugin has everything below (saving a link since v0.2.3). It was tested in a real KOReader (the Linux build, off screen) against a stand-in Readwise server, see [bench/](bench/README.md). What Reader returns was compared with a real account on 2026-12-18 (`tools/readwise_probe.py`, read-only), and the stand-in answers in those shapes. The plugin has not yet written to a real account or run on a Kobo; if something is off there, the fix arrives with Readwise > Update.
+Status: since v0.2.0 the plugin has everything below (saving a link since v0.2.3; the sync before sleep and sending at once since v0.3.0). It was tested in a real KOReader (the Linux build, off screen) against a stand-in Readwise server, see [bench/](bench/README.md). What Reader returns was compared with a real account on 2026-12-18 (`tools/readwise_probe.py`, read-only), and the stand-in answers in those shapes. The plugin has not yet written to a real account or run on a Kobo; if something is off there, the fix arrives with Readwise > Update.
 
 License: AGPL-3.0, like KOReader and kobo-draw. The updater, the HTTPS client and the test runner come from [kobo-draw](https://github.com/glyphack-morph/kobo-draw).
 
@@ -15,6 +15,7 @@ License: AGPL-3.0, like KOReader and kobo-draw. The updater, the HTTPS client an
 - Document tags and the document note can be edited on the device, offline too.
 - A link in a book can be saved to Reader: tap it and choose Save to Readwise. It works offline and is sent at the next sync.
 - Marking a document finished archives it in Reader at the next sync and removes it from the device. So does Archive in the Readwise menu, for a document you do not want to finish. A document you move out of the Inbox in Reader leaves the device at the next sync.
+- When Wi-Fi is already on, highlights, notes, tags, Archive and Move to Later go to Reader by themselves, soon after you made them. Nothing turns Wi-Fi on for that.
 - Once a day a sync runs by itself when the Kobo goes to sleep (Settings > Sync when the device goes to sleep).
 - Everything is in one folder, opened with Readwise > Library.
 - Updates over Wi-Fi from GitHub releases: Readwise > Update.
@@ -54,9 +55,10 @@ Everything is under the tools tab (the wrench) > Readwise, the first entry there
 - **Sync** does everything, in both directions, and ends with a short report. The first one downloads your Inbox; a large Inbox takes a while because Reader allows 20 list requests a minute (the screen counts down when Reader asks for a pause). Tap the progress message to stop; what was done is kept and the next Sync does the rest. Sync can also be bound to a gesture (KOReader's gesture manager > General > Readwise: sync).
 - **Before sleep** a sync also runs by itself, once a day: you press the power button or close the cover, the screen says "Syncing with Readwise before sleep…", and then the Kobo sleeps. Press the power button to skip the rest and sleep now; open the cover again and the Kobo stays awake. It turns Wi-Fi on when needed and waits at most 20 seconds for it, takes at most about two minutes in all, and does nothing under 15 % battery unless the Kobo is charging. Without Wi-Fi the Kobo just sleeps, and the next try is at the first sleep two hours later or more. Settings > **Last sync** shows when the last one was; tap it for its report. The switch is above it, on at first.
 - **Library** opens the Readwise folder. Open a document like any book. A file is named "{title} From {author}", or only the title when Reader has no author. Files that were on the Kobo before v0.3.0 keep their old name.
-- **Highlights**: highlight and add notes the normal KOReader way. At the next Sync they are in Reader. Highlights and notes made in Reader appear in the book the next time it is opened after a Sync. Deleting a highlight on the Kobo deletes it in Reader. (Reader's API does not say when a highlight was deleted in Reader, so that one stays on the Kobo until you delete it there too.)
+- **Highlights**: highlight and add notes the normal KOReader way. At the next Sync they are in Reader, or sooner with Wi-Fi on (below). Highlights and notes made in Reader appear in the book the next time it is opened after a Sync. Deleting a highlight on the Kobo deletes it in Reader. (Reader's API does not say when a highlight was deleted in Reader, so that one stays on the Kobo until you delete it there too.)
 - **Reading position**: where you stopped goes to Reader at Sync. When you read further in Reader, the book opens at that place after the next Sync, with "Moved to your place in Reader."; KOReader's Back returns to where it was.
 - **With a document open** the menu also has **Tags** (tick the ones you want, or New tag), **Note** (the document note), **Archive at the next sync** and **Move to Later at the next sync**. They work offline and are sent at the next Sync.
+- **With Wi-Fi on already**, those four are sent as soon as the menu is closed ("Sent to Readwise."; Archive and Move to Later then read "in Reader now"), and new, changed and deleted highlights and their notes a few seconds after you last touched the screen, without a message. The screen stands still for a second or two meanwhile. What cannot be sent waits for the next Sync, as without Wi-Fi. The file of an archived document leaves at the next Sync.
 - **Links**: tap a link in a book. KOReader's link dialog has **Save to Readwise** (in any book, not only the Readwise ones). The link waits on the Kobo, so this works without Wi-Fi, and the next Sync saves it to your Reader Inbox like any other saved page; once Reader has fetched the page, it comes down to the Kobo with the rest of the Inbox (in that same Sync or the one after). While links wait, the menu shows "Links to save at the next Sync" with their number; tap it to see them.
 - **Finished**: mark the book as finished in KOReader (the end of book dialog, or Book status). At the next Sync it is archived in Reader and leaves the Kobo. A document you archive, move or delete in Reader leaves the Kobo at the next Sync as well. The document that is open during a Sync stays until the Sync after it was closed.
 - **Deleted in Reader while you had something new on the Kobo**: when a note or highlight you made has not reached Reader and the document is deleted there, the book stays on the Kobo as a normal book, with everything in it. The report says so once. It is not synced any more; its document note stays under Readwise > Note, and it is gone when you delete the file.
@@ -133,6 +135,14 @@ The store also keeps `cursors.highlights_after`, the newest `updated_at` among t
 - It is the same sync as from the menu, through `SyncUI.engine`, with 15 seconds for a request, two minutes in all, and no waiting out of a 429.
 - KOReader's loop gets a turn before each request, to see the power button. The top of `sleep.lua` says which two things of the button need care.
 
+### Sending at once
+
+With Wi-Fi on, a change is sent by the same engine, for that one document: `Sync.run` with `ctx.only`. The change is kept in the record or the book first and stays there until Reader took it, so this only makes the next sync shorter; there is no list of actions besides the records, and `Sync.waiting` tells from them whether there is something to send.
+
+- `ctx.only` runs step 3 for the document, after step 2 when highlights wait, so a note changed on both sides is merged here too. It sends no links, lists no inbox, downloads and removes no file, moves no reading position and no cursor.
+- `sync_ui.lua` decides when (`send_now`, `send_soon`): never turning Wi-Fi on, never while a menu, a dialog or another plugin's page is on top, and unasked only after four seconds without a touch, so a pen that writes is not held up. After a send that failed nothing is sent unasked for ten minutes.
+- KOReader has an event for a new or deleted highlight, but none for a note that changed. So a page turn also leads to a look at the open book.
+
 ### Modules (prefix `koboreadwise.`, see loader.lua)
 
 Every module takes what it needs from outside as arguments, so tests pass fakes. Results are tables `{ ok = true, ... }` or `{ ok = false, kind = "...", error = "..." }`, as in kobo-draw's https client.
@@ -151,14 +161,14 @@ Every module takes what it needs from outside as arguments, so tests pass fakes.
 | `highlights` | pure: compares KOReader's highlights, the record and Reader's highlights and returns the list of actions | |
 | `placement` | finds a passage in the open book and returns its start and end, checked against the book's text | open document |
 | `sync` | the one sync engine: runs the steps in order and returns a report | all of the above |
-| `sync_ui` | Sync on screen: progress, stopping, the pause Reader asks for, the report; what happens when a book opens; the sync engine's link to the real KOReader (`SyncUI.engine`, the one way into it); how the last sync went | KOReader widgets |
+| `sync_ui` | Sync on screen: progress, stopping, the pause Reader asks for, the report; what happens when a book opens; the sync engine's link to the real KOReader (`SyncUI.engine`, the one way into it); sending at once; how the last sync went | KOReader widgets |
 | `sleep` | a sync when the device goes to sleep, see Sleep above | `sync_ui`, KOReader's sleep handler, Wi-Fi |
 | `menu`, `dialogs` | the Readwise menu, tag picker, note editor, the list of highlights not placed | KOReader widgets |
-| `main` | plugin entry: registers the menu, the actions and the Save to Readwise button of KOReader's link dialog, installs the sleep handler, applies a fetched position and places pending highlights when a book opens | |
+| `main` | plugin entry: registers the menu, the actions and the Save to Readwise button of KOReader's link dialog, installs the sleep handler, passes on changed highlights and page turns, applies a fetched position and places pending highlights when a book opens | |
 
 ### The sync steps (`sync.lua`)
 
-`Sync.run(ctx)` does everything and returns a report; `Sync.place_pending(ctx, id)` and `Sync.apply_position(ctx, id)` are the two things that also happen when a book is opened (main.lua calls them).
+`Sync.run(ctx)` does everything and returns a report (with `ctx.only` one document, see Sending at once); `Sync.place_pending(ctx, id)` and `Sync.apply_position(ctx, id)` are the two things that also happen when a book is opened (main.lua calls them).
 
 0. **Send the saved links** (`Store:links`), before anything is read, so a page Reader has already fetched comes down in this same sync. A link leaves the list once Reader has it (201, or 200 when Reader had that URL already). One Reader refuses (4xx) leaves the list too and is named in the report, since it would be refused again. Any other failure stops the sync with the links still waiting. Reader fetches a saved page on its own time: one that has no text yet when step 4 asks for it is reported as "Reader is still fetching this page" and comes down at the sync after Reader has it.
 1. **List the inbox.** `location=new`, all pages, without text. A failure stops the sync (nothing else is safe to decide without it).
@@ -182,7 +192,7 @@ Tools > Readwise:
 
 - Library: opens the Readwise folder in KOReader's file browser. All documents are EPUB files in that one folder; the plugin's own data is elsewhere (`<KOReader data dir>/koboreadwise/`).
 - Sync: everything, in the order above, with a report at the end.
-- For the open document: Tags, Note, Archive, Move to Later. Archive and Move to Later are remembered offline and carried out at the next sync, after which the document leaves the device.
+- For the open document: Tags, Note, Archive, Move to Later. Archive and Move to Later are remembered offline and carried out at the next sync, after which the document leaves the device. With Wi-Fi on they are carried out at once, the entries say so, and the document leaves the device at the next sync.
 - Highlights not placed: highlights from Reader not found in a book's text, and highlights made here that Reader refused, by document.
 - Links to save at the next Sync: N. Only there while links wait; shows them.
 - Settings (access token, types, sync at sleep, last sync) and Update.

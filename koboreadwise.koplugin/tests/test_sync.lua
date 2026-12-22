@@ -1118,3 +1118,100 @@ T.case("deleted in Reader, and the sync stops right after: the next one keeps th
     T.eq(e.store:get("d1").edits.note, "thoughts")
     stays_as_normal_book(e, file)
 end)
+
+-- One document only (ctx.only), what is sent while Wi-Fi is on.
+local function send(e, id)
+    e.ctx.only = id
+    local r = e.sync()
+    e.ctx.only = nil
+    return r
+end
+
+T.case("one document: its tags, note, highlights and move go to Reader and nothing else happens", function()
+    local e, file = synced_one()
+    e.reader:add_doc{ id = "d2", title = "Two" }
+    e.store:add_link("https://example.org/a")
+    e.dev.books[file].page, e.dev.books[file].pages = 9, 10
+    local item = e.dev:highlight(file, "quick brown fox", "mine")
+    e.store:get("d1").edits = { tags = { "x" }, note = "thoughts", location = "archive" }
+    e.reader:add_doc{ id = "d0", title = "Zero", created_at = "2020-01-01T00:00:00Z" }
+    e.store:put({ id = "d0", file = file, title = "Zero", created_at = "2020-01-01T00:00:00Z", edits = { note = "other" } })
+    T.truthy(Sync.waiting(e.ctx, "d1"))
+    local cursor, before = e.store:cursor("highlights_after"), #e.reader.calls
+    local r = send(e, "d1")
+    no_problems(r)
+    T.eq(r.sent.highlights, 1)
+    T.eq(r.sent.edits, 1)
+    T.eq(r.sent.moved, 1)
+    T.truthy(item.rw_id)
+    local doc = e.reader.docs.d1
+    T.eq(doc.notes, "thoughts")
+    T.eq(doc.location, "archive")
+    T.eq(e.store:get("d0").edits.note, "other", "another document is left alone")
+    local lists = e.reader:calls_of("list")
+    T.truthy(lists[#lists - 1].updatedAfter > "2026", "and does not widen the fetch: " .. tostring(lists[#lists - 1].updatedAfter))
+    e.store:forget("d0")
+    e.reader:drop("d0")
+    T.eq(doc.reading_progress or 0, 0, "the position waits for a Sync")
+    T.falsy(Sync.waiting(e.ctx, "d1"))
+    T.truthy(e.dev.files[file], "the file stays until a Sync")
+    T.eq(e.store:get("d2"), nil, "nothing is downloaded")
+    T.eq(#e.store:links(), 1)
+    T.eq(e.store:cursor("highlights_after"), cursor)
+    T.eq(#e.reader.calls, before + 4, "changed highlights, the document, the highlight, the update")
+    -- The next Sync finds nothing left to send but does the rest.
+    r = e.sync()
+    no_problems(r)
+    T.eq(r.sent.highlights + r.sent.edits + r.sent.moved, 0)
+    T.eq(r.removed, 1)
+    T.truthy(e.store:get("d2"))
+end)
+
+T.case("one document with nothing new: not a single request", function()
+    local e, file = synced_one()
+    e.dev:highlight(file, "quick brown fox")
+    e.sync()
+    local before = #e.reader.calls
+    T.falsy(Sync.waiting(e.ctx, "d1"))
+    no_problems(send(e, "d1"))
+    T.eq(#e.reader.calls, before)
+    T.falsy(Sync.waiting(e.ctx, "nobody"))
+    e.store:get("d1").edits = { note = "x" }
+    e.dev.files[file] = nil
+    T.falsy(Sync.waiting(e.ctx, "d1"), "the file is gone: left to a Sync")
+    send(e, "d1")
+    T.truthy(e.store:get("d1"))
+end)
+
+T.case("one document: a note changed on both sides is merged, tags too", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox", "first")
+    e.sync()
+    e.reader:edit(item.rw_id, { notes = "from the computer" })
+    e.reader:edit("d1", { notes = "Reader's own" })
+    item.note = "from the Kobo"
+    e.store:get("d1").edits = { note = "the Kobo's own" }
+    no_problems(send(e, "d1"))
+    for _, note in ipairs({ item.note, e.reader.docs[item.rw_id].notes }) do
+        T.truthy(note:find("from the computer", 1, true) and note:find("from the Kobo", 1, true), note)
+    end
+    local note = e.reader.docs.d1.notes
+    T.truthy(note:find("Reader's own", 1, true) and note:find("the Kobo's own", 1, true), note)
+end)
+
+T.case("one document: a failure or a deleted document leaves everything waiting for the next Sync", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox", "mine")
+    e.store:get("d1").edits = { note = "thoughts" }
+    e.reader:fail("create_highlight", 1, "connect")
+    local r = send(e, "d1")
+    T.falsy(r.ok)
+    T.truthy(Sync.waiting(e.ctx, "d1"))
+    T.eq(item.rw_id, nil)
+    T.eq(e.store:get("d1").edits.note, "thoughts")
+    e.reader:drop("d1")
+    send(e, "d1")
+    T.truthy(e.dev.files[file])
+    T.eq(e.store:get("d1").edits.note, "thoughts")
+    stays_as_normal_book(e, file)
+end)
