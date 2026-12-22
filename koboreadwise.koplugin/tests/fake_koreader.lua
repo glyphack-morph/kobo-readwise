@@ -21,9 +21,9 @@ dialogs.lua, sync_ui.lua, sleep.lua), for tests under plain LuaJIT.
   KO.device                  -- Device: screen_saver_mode, is_cover_closed,
                              -- battery, charging
   KO.radio                   -- NetworkMgr: on, connected; connects_in, the
-                             -- seconds it needs (nil: never); refuse, what
-                             -- enableWifi returns instead of starting; ons
-                             -- and offs count the calls
+                             -- seconds it needs (nil: never); refuse: it cannot
+                             -- be turned on at all; ons and offs count the
+                             -- calls
   KO.ui                      -- the reader or file browser under KO.shown
   KO.touch()                 -- the owner touches the screen
   KO.with_engine(engine, fn) -- runs fn with `engine` as the sync engine
@@ -121,8 +121,14 @@ function NetworkMgr:isWifiOn() return self.on end
 function NetworkMgr:isConnected() return self.connected end
 function NetworkMgr:enableWifi()
     self.ons = self.ons + 1
+    if self.pending_connection then
+        return nil
+    end
     if self.refuse then
-        return self.refuse[1]
+        -- KOReader aborts the attempt itself (_abortWifiConnection).
+        self.on, self.wifi_was_on = false, false
+        _G.G_reader_settings:saveSetting("wifi_was_on", false)
+        return false
     end
     self.on, self.pending_connection = true, true
     if self.connects_in then

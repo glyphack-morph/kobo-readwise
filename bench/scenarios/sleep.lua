@@ -24,6 +24,7 @@ end
 
 -- The device.
 Device.hasWifiToggle = function() return true end
+Device.hasSeamlessWifiToggle = function() return true end
 Device.suspend_wait_timeout = 0.1
 Device.suspend = function() note("sleep") end
 Device.resume = function() end
@@ -49,13 +50,26 @@ local function press()
 end
 UIManager.poweroff_action = function() note("powered off") end
 
--- The radio.
+-- What a Kobo does when its cover closes and opens.
+local function cover(closed)
+    Device.is_cover_closed = closed
+    if closed then
+        handlers.Suspend()
+    else
+        handlers.Resume()
+    end
+end
+
+-- The radio. fails: no known network around, which a Kobo's says at once.
 local radio = { on = false, connected = false, connects_in = 1 }
 NetworkMgr.isWifiOn = function() return radio.on end
 NetworkMgr.isConnected = function() return radio.connected end
 NetworkMgr.turnOnWifi = function(_, done)
     note("wifi on")
     radio.on = true
+    if radio.fails then
+        return false
+    end
     if radio.connects_in then
         UIManager:scheduleIn(radio.connects_in, function() radio.connected = radio.on end)
     end
@@ -94,9 +108,12 @@ end
 
 -- One sleep: `during` runs while the plugins work; then waits until the
 -- device sleeps, or until `ends`. Returns what happened, as text, and wakes
--- the device up.
+-- the device up. wifi_was_on: what KOReader has it at before and after.
+local wifi_was_on = false
 local function sleep(during, ends)
     events = {}
+    NetworkMgr.wifi_was_on = wifi_was_on
+    G_reader_settings:saveSetting("wifi_was_on", wifi_was_on)
     Device.screen_saver_mode = false
     B.later(0, function() handlers.Suspend() end)
     if during then
@@ -106,11 +123,13 @@ local function sleep(during, ends)
     -- Anything that comes too late would show up now.
     B.sleep(1)
     local told = story()
+    Device.is_cover_closed = false
     if Device.screen_saver_mode then
         Device:onPowerEvent("Resume")
     end
     B.eq(#B.window_stack(), 1, "nothing of the sync is left on the screen")
-    B.eq(NetworkMgr.wifi_was_on, false, "Wi-Fi does not come on at the next wake up")
+    B.eq(NetworkMgr.wifi_was_on, wifi_was_on, "KOReader treats Wi-Fi at the next wake up as before")
+    B.eq(G_reader_settings:readSetting("wifi_was_on"), wifi_was_on)
     B.log(told)
     return told
 end
@@ -165,39 +184,77 @@ B.eq(sleep(function()
     release()
 end), "wifi on, sync, sleep screen, wifi off, sleep")
 B.check(SyncUI.last_line(settings):find("not finished", 1, true), SyncUI.last_line(settings))
-due()
-B.eq(sleep(function()
-    message()
+local function skip()
     press()
     B.sleep(0.05)
     release()
-end), "wifi on, wifi off, sleep screen, sleep")
+end
+due()
+B.eq(sleep(function()
+    message()
+    skip()
+end), "wifi on, sleep screen, wifi off, sleep")
 
--- Held down for longer than KOReader's two seconds: not powered off.
+-- With the dashboard due too, one press is enough as well: it finds Wi-Fi
+-- still connecting and does not wait, or gets the weather at once.
+due()
+set_dashboard(true, 0)
+local at = SyncUI.now()
+B.eq(sleep(function()
+    message()
+    skip()
+end), "wifi on, wifi off, sleep screen, sleep")
+B.check(SyncUI.now() - at < 5, "it did not wait for Wi-Fi again")
+due()
+set_dashboard(true, 0)
+B.eq(sleep(function()
+    B.wait(function() return story():find("sync", 1, true) end, 10, "the sync")
+    skip()
+end), "wifi on, sync, dashboard, sleep screen, wifi off, sleep")
+set_dashboard(false, 0)
+
+-- Held down for six seconds: not powered off, and the release does not wake
+-- the device.
 due()
 B.eq(sleep(function()
     message()
     press()
-    B.sleep(2.3)
+    B.sleep(6)
     release()
-end), "wifi on, wifi off, sleep screen, sleep")
+end), "wifi on, sleep screen, wifi off, sleep")
+
+-- The button, then the cover closes: the sync goes on.
+due()
+B.eq(sleep(function()
+    message()
+    B.sleep(0.5)
+    cover(true)
+end), "wifi on, sync, sleep screen, wifi off, sleep")
+B.check(not SyncUI.last_line(settings):find("not finished", 1, true), "the sync went on: " .. SyncUI.last_line(settings))
 
 -- No Wi-Fi around.
 due()
 radio.connects_in = nil
 local before = os.time()
-B.eq(sleep(), "wifi on, wifi off, sleep screen, sleep")
+B.eq(sleep(), "wifi on, sleep screen, wifi off, sleep")
 B.check(os.time() - before < 25, "20 seconds at most")
 B.eq(sleep(), "sleep screen, sleep", "not tried again at the next sleep")
 radio.connects_in = 1
+due()
+radio.fails, wifi_was_on = true, true
+B.eq(sleep(), "wifi on, wifi off, sleep screen, sleep", "a Kobo that finds no network")
+due()
+radio.fails = nil
+B.eq(sleep(), "wifi on, sync, sleep screen, wifi off, sleep", "Wi-Fi as KOReader left it, not on")
+wifi_was_on = false
 
 -- The cover opened again during the sync: awake, Wi-Fi off.
 due()
 Device.is_cover_closed = true
 B.eq(sleep(function()
     B.wait(function() return story():find("sync", 1, true) end, 10, "the sync")
-    Device.is_cover_closed = false
-end, function() return story():find("wifi off", 1, true) end), "wifi on, sync, wifi off")
+    cover(false)
+end, function() return story():find("wifi off", 1, true) end), "wifi on, sync, woken, wifi off")
 
 -- A fault in the engine: sleep all the same.
 due()

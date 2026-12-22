@@ -26,6 +26,9 @@ local function start(opts)
         d.wifi_at_sleep, d.slept_at = radio.on, KO.clock
         d.shown_at_sleep = #KO.shown
         device.screen_saver_mode = true
+        if radio.on then
+            radio:disableWifi()
+        end
     end
     d.saved = { wifi_was_on = false }
     _G.G_reader_settings = { saveSetting = function(_, key, value) d.saved[key] = value end }
@@ -104,7 +107,7 @@ T.case("due: Wi-Fi comes on, the sync runs, then the device sleeps with Wi-Fi le
     T.eq(d.paused, true, "no auto suspend in the middle")
     T.eq(d.standby, 1, "and no standby")
     T.eq(radio.ons, 1)
-    T.eq(radio.offs, 0, "one Wi-Fi session: KOReader's handler turns it off")
+    T.eq(radio.offs, 1, "one Wi-Fi session: KOReader's handler turns it off")
     T.eq(d.wifi_at_sleep, true)
     local last = d.settings:get("last_sync")
     T.eq(last.text, "Sync finished.")
@@ -118,7 +121,8 @@ T.case("Wi-Fi that was on already stays on and keeps KOReader's wifi_was_on", fu
     d.suspend()
     T.eq(d.slept, 1)
     T.eq(d.runs, 1)
-    T.eq(radio.ons + radio.offs, 0)
+    T.eq(radio.ons, 0)
+    T.eq(d.wifi_at_sleep, true)
     T.eq(radio.wifi_was_on, true)
     T.eq(d.saved.wifi_was_on, true)
 end)
@@ -168,7 +172,7 @@ T.case("a second sleep the same day does not sync", function()
     T.eq(d.runs, 1)
 end)
 
-T.case("Wi-Fi that does not come: 20 seconds, Wi-Fi off again, sleep, and no new try within two hours", function()
+T.case("Wi-Fi that does not come: 20 seconds, sleep with Wi-Fi off, and no new try within two hours", function()
     local d = start()
     radio.connects_in = nil
     local before = KO.clock
@@ -177,7 +181,7 @@ T.case("Wi-Fi that does not come: 20 seconds, Wi-Fi off again, sleep, and no new
     T.eq(d.runs, 0)
     T.truthy(d.slept_at - before < 22, "waited " .. d.slept_at - before)
     T.eq(radio.offs, 1)
-    T.eq(d.wifi_at_sleep, false)
+    T.eq(radio.on, false)
     T.truthy(d.settings:get("last_sync").text:find("Wi-Fi did not connect", 1, true))
     T.truthy(d.SyncUI.last_line(d.settings):find("not finished", 1, true))
     device.screen_saver_mode = false
@@ -188,7 +192,7 @@ end)
 
 T.case("Wi-Fi that cannot be turned on: no wait at all", function()
     local d = start()
-    radio.refuse = { false }
+    radio.refuse = true
     local before = KO.clock
     d.suspend()
     sleeps(d)
@@ -196,17 +200,33 @@ T.case("Wi-Fi that cannot be turned on: no wait at all", function()
     T.truthy(d.slept_at - before < 1)
 end)
 
+T.case("KOReader's wifi_was_on is put back however the attempt ends", function()
+    for name, prepare in pairs({
+        ["it connects"] = function() end,
+        ["it cannot be turned on"] = function() radio.refuse = true end,
+        ["it does not connect"] = function() radio.connects_in = nil end,
+    }) do
+        local d = start()
+        radio.wifi_was_on, d.saved.wifi_was_on = true, true
+        prepare()
+        d.suspend()
+        T.eq(d.slept, 1, name)
+        T.eq(radio.wifi_was_on, true, name)
+        T.eq(d.saved.wifi_was_on, true, name)
+    end
+end)
+
 T.case("Wi-Fi that is still connecting from an earlier request is waited for and not touched", function()
     local d = start()
-    radio.refuse = {}
     radio.pending_connection = true
     KO.UIManager:scheduleIn(5, function()
-        radio.on, radio.connected, radio.pending_connection = true, true, false
+        radio.on, radio.connected, radio.pending_connection, radio.wifi_was_on = true, true, false, true
     end)
     d.suspend()
-    sleeps(d)
+    T.eq(d.slept, 1)
     T.eq(d.runs, 1)
-    T.eq(radio.offs, 0)
+    T.eq(d.wifi_at_sleep, true)
+    T.eq(radio.wifi_was_on, true, "it was the owner who turned it on")
 end)
 
 T.case("the power button skips: while Wi-Fi connects, and between two requests", function()
@@ -217,7 +237,7 @@ T.case("the power button skips: while Wi-Fi connects, and between two requests",
     sleeps(d)
     T.eq(d.runs, 0)
     T.truthy(d.slept_at - before < 2)
-    T.eq(radio.offs, 1, "Wi-Fi was not up yet: off again")
+    T.eq(d.wifi_at_sleep, true, "left to the next handler, which cannot start it a second time")
     T.truthy(d.settings:get("last_sync").text:find("skipped", 1, true))
 
     d = start()
@@ -241,7 +261,7 @@ T.case("a press whose release is read late does not power the device off", funct
         if d.done_requests == 2 then
             -- What KOReader does with a press: it is read after the request.
             KO.UIManager:nextTick(function() KO.UIManager:scheduleIn(2, KO.UIManager.poweroff_action) end)
-            KO.UIManager:scheduleIn(11.5, function()
+            KO.UIManager:scheduleIn(11.5, function() -- released
                 KO.UIManager:unschedule(KO.UIManager.poweroff_action)
                 handlers.Suspend()
             end)
@@ -270,6 +290,74 @@ T.case("a press during the last request is read before the sleep and does not wa
     d.suspend()
     sleeps(d)
     T.eq(woken, 0)
+end)
+
+T.case("a button held down: the device sleeps once it is released, so that the release does not wake it", function()
+    local woken = 0
+    -- Pressed after two seconds, released after `held` more.
+    local function hold(held)
+        local d = start()
+        d.requests = 50
+        KO.UIManager.poweroff_action = function() error("powered off") end
+        KO.UIManager:scheduleIn(2, function()
+            KO.UIManager:scheduleIn(2, KO.UIManager.poweroff_action)
+        end)
+        KO.UIManager:scheduleIn(2 + held, function()
+            KO.UIManager:unschedule(KO.UIManager.poweroff_action)
+            if device.screen_saver_mode then
+                woken = woken + 1
+            else
+                handlers.Suspend()
+            end
+        end)
+        d.suspend()
+        KO.UIManager.poweroff_action = nil
+        sleeps(d)
+        return d.slept_at
+    end
+    hold(25)
+    T.eq(woken, 0)
+    local before = 1000
+    T.truthy(hold(500) - before < 40, "never released: it sleeps all the same")
+end)
+
+T.case("the button, then the cover closes: the sync goes on; opening it keeps the device awake", function()
+    local d = start()
+    local function close_cover()
+        device.is_cover_closed = true
+        handlers.Suspend()
+    end
+    d.requests = 6
+    d.on_request = function()
+        if d.done_requests == 2 then KO.UIManager:nextTick(close_cover) end
+    end
+    d.suspend()
+    sleeps(d)
+    T.eq(d.done_requests, 6, "closing the cover is no second press")
+
+    d = start()
+    d.requests = 6
+    d.on_request = function()
+        if d.done_requests == 2 then KO.UIManager:nextTick(close_cover) end
+        if d.done_requests == 4 then device.is_cover_closed = false end
+    end
+    d.suspend()
+    T.eq(d.slept, 0, "opened again: the owner is back")
+    T.eq(d.done_requests, 5)
+
+    -- A press with the cover closed is one, whoever started the sync.
+    for _, by_cover in ipairs({ true, false }) do
+        d = start()
+        d.requests = 6
+        device.is_cover_closed = by_cover
+        d.on_request = function()
+            if d.done_requests == 1 and not by_cover then KO.UIManager:nextTick(close_cover) end
+            if d.done_requests == 3 then KO.UIManager:nextTick(function() handlers.Suspend() end) end
+        end
+        d.suspend()
+        sleeps(d)
+        T.eq(d.done_requests, 4)
+    end
 end)
 
 T.case("the cover opened again: the device stays awake and Wi-Fi goes off", function()
@@ -337,11 +425,10 @@ end)
 
 T.case("a fault while cleaning up still ends in sleep", function()
     local d = start()
-    radio.connects_in = nil
-    local off = radio.disableWifi
-    radio.disableWifi = function() error("boom") end
+    local allow = KO.UIManager.allowStandby
+    KO.UIManager.allowStandby = function() error("boom") end
     d.suspend()
-    radio.disableWifi = off
+    KO.UIManager.allowStandby = allow
     T.eq(d.slept, 1)
 end)
 

@@ -14,10 +14,12 @@ sync that got stuck is given up after GIVE_UP seconds. The only exception
 is a cover that was opened again during the sync: the owner is back, and
 the device stays awake.
 
-One Wi-Fi session for everyone: after the sync Wi-Fi is left on for the
-next wrapper and for KOReader's handler, which turns it off itself. Only
-KOReader's wifi_was_on is put back, so it does not turn Wi-Fi on at the
-next wake up because of this sync.
+One Wi-Fi session for everyone: Wi-Fi is left as it is for the next
+wrapper and for KOReader's handler, which turns it off itself. Also while it
+still connects: KOReader refuses a second attempt then, so the next wrapper
+does not wait for Wi-Fi again, and one press of the power button leads to
+sleep. Only KOReader's wifi_was_on is put back, so it does not turn Wi-Fi on
+at the next wake up because of this sync.
 
 The sync runs in a coroutine that gives KOReader's loop a turn before each
 request, so that a press of the power button is seen. It then means "sleep
@@ -59,8 +61,9 @@ Sleep.GIVE_UP = 240
 Sleep.TURN = 0.1
 Sleep.WIFI_TURN = 0.25
 Sleep.LAST_TURN = 0.3
--- Turns the last one is repeated when the button is still held down.
-Sleep.RELEASE_TURNS = 10
+-- Seconds the device waits at most for a button that is still held down: a
+-- release that is read when it sleeps wakes it.
+Sleep.RELEASE = 30
 
 -- The handler this module replaced, the function that gives the newest
 -- plugin instance, and the sync under way.
@@ -86,7 +89,7 @@ function Sleep.due(plugin)
     return power:getCapacity() >= Sleep.BATTERY or power:isCharging()
 end
 
--- The cover started this, and is open now.
+-- The cover closed, before or during this, and is open now.
 local function reopened(run)
     return run.by_cover and not Device.is_cover_closed
 end
@@ -133,9 +136,13 @@ local function connect(run)
         return true
     end
     local limit = now() + Sleep.CONNECT
-    run.wifi_was_on = NetworkMgr.wifi_was_on == true
-    -- true: under way; false: failed; nil: an earlier attempt still runs.
+    local wifi_was_on = NetworkMgr.wifi_was_on == true
+    -- true: under way; false: failed, and KOReader cleared wifi_was_on; nil:
+    -- an earlier attempt still runs, whose wifi_was_on is not ours to change.
     local started = NetworkMgr:enableWifi(nil, false)
+    if started ~= nil then
+        run.wifi_was_on = wifi_was_on
+    end
     run.turned_on = started == true
     while started ~= false do
         -- pending_connection ends once KOReader has settled on the result.
@@ -153,8 +160,7 @@ end
 local function work(run)
     local plugin = run.plugin
     show(run, _("Waiting for Wi-Fi…"))
-    run.connected = connect(run)
-    if not run.connected then
+    if not connect(run) then
         SyncUI.remember(plugin, true, stopped(run) and _("The sync was skipped before Wi-Fi was connected.")
             or _("Wi-Fi did not connect, so nothing was synced."))
         return
@@ -176,10 +182,11 @@ local function clean_up(run, stay_awake)
     UIManager:unschedule(run.give_up)
     UIManager:allowStandby()
     hide(run)
-    if run.turned_on then
-        if stay_awake or not run.connected then
-            NetworkMgr:disableWifi()
-        end
+    -- KOReader's handler turns off the Wi-Fi it sees.
+    if run.turned_on and (stay_awake or not NetworkMgr:isWifiOn()) then
+        NetworkMgr:disableWifi()
+    end
+    if run.wifi_was_on ~= nil then
         NetworkMgr.wifi_was_on = run.wifi_was_on
         G_reader_settings:saveSetting("wifi_was_on", run.wifi_was_on)
     end
@@ -230,9 +237,8 @@ local function start(plugin)
         end
         ok, err = pcall(function()
             turn(run, Sleep.LAST_TURN)
-            local left = Sleep.RELEASE_TURNS
-            while run.pressed and left > 0 do
-                left = left - 1
+            local limit = now() + Sleep.RELEASE
+            while run.pressed and now() < limit do
                 turn(run, Sleep.LAST_TURN)
             end
         end)
@@ -245,8 +251,13 @@ end
 
 local function on_suspend()
     if running then
-        -- The button again: it was released, and means "sleep now".
-        running.pressed, running.skip = false, true
+        if Device.is_cover_closed and not running.by_cover then
+            -- The cover, after the button that started this: no second press.
+            running.by_cover = true
+        else
+            -- The button again: it was released, and means "sleep now".
+            running.pressed, running.skip = false, true
+        end
         return
     end
     local plugin = current()
