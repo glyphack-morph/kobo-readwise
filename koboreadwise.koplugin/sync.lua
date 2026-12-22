@@ -800,10 +800,20 @@ local function sync_position(run, record, doc, state, update)
     end
 end
 
--- 3.5
-local function sync_edits(run, record, doc, update)
+-- 3.5. doc is Reader's copy, nil when Reader refused to give it. Tags and
+-- note replace what Reader has, so without that copy they are not sent: a
+-- tag set or a note written in Reader would be lost. They wait for the next
+-- sync, and the document and its move with them.
+local function sync_edits(run, d, record, doc, update)
     local edits = record.edits or {}
     record.edits = edits
+    if not doc then
+        if edits.tags or edits.note then
+            d.failed = true
+            problem(run, record, "Reader did not show its tags and note, so the changed ones were not sent. They are tried again")
+        end
+        return
+    end
     local counted = false
     local function sent()
         if not counted then
@@ -812,13 +822,9 @@ local function sync_edits(run, record, doc, update)
         end
     end
     if edits.tags then
-        local new
-        if doc then
-            new = merge_tags(record.tags, edits.tags, Sync.tag_names(doc.tags))
-        else
-            new = merge_tags({}, edits.tags, {})
-        end
-        if doc and same_list(new, Sync.tag_names(doc.tags)) then
+        local reader = Sync.tag_names(doc.tags)
+        local new = merge_tags(record.tags, edits.tags, reader)
+        if same_list(new, reader) then
             record.tags, edits.tags = new, nil
         else
             add_part(update, "tags", new, function()
@@ -826,33 +832,27 @@ local function sync_edits(run, record, doc, update)
                 sent()
             end)
         end
-    elseif doc then
+    else
         record.tags = Sync.tag_names(doc.tags)
     end
     if edits.note then
-        local note = edits.note
-        if doc then
-            local reader = doc.notes or ""
-            if same_note(reader, edits.note) then
-                note = nil
-                record.note, edits.note = reader, nil
-            elseif not same_note(reader, record.note) then
-                note = Highlights.merge_notes(edits.note, reader)
+        local note, reader = edits.note, doc.notes or ""
+        if same_note(reader, note) then
+            record.note, edits.note = reader, nil
+        else
+            if not same_note(reader, record.note) then
+                note = Highlights.merge_notes(note, reader)
             end
-        end
-        if note then
             add_part(update, "notes", note, function()
                 record.note, edits.note = note, nil
                 sent()
             end)
         end
-    elseif doc then
+    else
         record.note = doc.notes or ""
     end
-    if doc then
-        record.title = doc.title or record.title
-        record.author = doc.author or record.author
-    end
+    record.title = doc.title or record.title
+    record.author = doc.author or record.author
 end
 
 -- 3.6: where the document goes in Reader. Always the last part: it is
@@ -984,7 +984,7 @@ local function sync_document(run, id, record)
         if not ctx.only then
             sync_position(run, record, doc, state, update)
         end
-        sync_edits(run, record, copy, update)
+        sync_edits(run, d, record, copy, update)
         sync_location(run, id, record, state, update)
         send_update(run, d, id, record, update)
         if next(record.edits) == nil then

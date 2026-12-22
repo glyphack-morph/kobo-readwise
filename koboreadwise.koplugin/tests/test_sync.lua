@@ -1091,14 +1091,25 @@ T.case("deleted in Reader after it refused a highlight: that highlight keeps the
     stays_as_normal_book(e, file)
 end)
 
-T.case("a request about a document that Reader refuses is no proof that it was deleted", function()
+T.case("Reader refuses to show a document: no proof that it was deleted, and tags, note and move wait", function()
     local e, file = synced_one()
-    e.store:get("d1").edits = { note = "thoughts" }
-    e.reader:edit("d1", { location = "archive" })
+    e.store:get("d1").edits = { note = "from the Kobo", tags = { "kobo" }, location = "archive" }
+    e.reader:edit("d1", { location = "later", notes = "from Reader", tags = { "reader" } })
     e.reader:fail("list", 3, "rejected", "bad id")
     local r = e.sync()
+    T.eq(r.ok, true)
+    T.truthy(texts(r):find("Reader did not show its tags and note", 1, true), texts(r))
+    T.eq(e.reader.docs.d1.notes, "from Reader")
+    T.same(Sync.tag_names(e.reader.docs.d1.tags), { "reader" })
+    T.eq(e.reader.docs.d1.location, "later", "the move goes last")
+    T.truthy(e.dev.files[file])
+    T.same(e.store:get("d1").edits, { note = "from the Kobo", tags = { "kobo" }, location = "archive" })
+    -- The next sync gets the document: both sides are kept.
+    r = e.sync()
     no_problems(r)
-    T.eq(e.reader.docs.d1.notes, "thoughts")
+    T.eq(e.reader.docs.d1.notes, "On the Kobo:\nfrom the Kobo\n\nIn Reader:\nfrom Reader")
+    T.same(Sync.tag_names(e.reader.docs.d1.tags), { "kobo", "reader" })
+    T.eq(e.reader.docs.d1.location, "archive")
     T.eq(e.dev.files[file], nil)
 end)
 
@@ -1208,6 +1219,21 @@ T.case("one document: a note changed on both sides is merged, tags too", functio
     end
     local note = e.reader.docs.d1.notes
     T.truthy(note:find("Reader's own", 1, true) and note:find("the Kobo's own", 1, true), note)
+end)
+
+T.case("one document: Reader refuses to show it: a highlight goes, the changed tags wait", function()
+    local e, file = synced_one()
+    local item = e.dev:highlight(file, "quick brown fox")
+    e.store:get("d1").edits = { tags = { "kobo" } }
+    e.reader:edit("d1", { tags = { "reader" } })
+    e.reader:fail("list", 2, "rejected", "bad id")
+    send(e, "d1")
+    T.truthy(item.rw_id)
+    T.same(Sync.tag_names(e.reader.docs.d1.tags), { "reader" })
+    T.eq(Sync.waiting(e.ctx, "d1"), 1)
+    no_problems(send(e, "d1"))
+    T.same(Sync.tag_names(e.reader.docs.d1.tags), { "kobo", "reader" })
+    T.falsy(Sync.waiting(e.ctx, "d1"))
 end)
 
 T.case("one document: a failure or a deleted document leaves everything waiting for the next Sync", function()

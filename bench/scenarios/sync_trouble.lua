@@ -2,8 +2,9 @@
 -- Reader fails while the inbox is listed, the token is wrong, Reader asks
 -- for a pause (the sync waits and goes on), Reader fails in the middle
 -- (what was done stays, the next sync does the rest, nothing is sent
--- twice), the owner stops the sync while it waits, and Sync started by
--- the action a gesture can be bound to.
+-- twice), the owner stops the sync while it waits, Sync started by the
+-- action a gesture can be bound to, and Reader refuses to show a document
+-- while a tag waits for it (nothing made in Reader is overwritten).
 -- bench: server=basic timeout=300
 local B = ...
 local L = dofile(B.bench .. "/scenarios/lib_sync.lua")(B)
@@ -124,3 +125,24 @@ B.fm():handleEvent(Event:new("ReadwiseSync"))
 r, shown = L.wait_report("8-by-action")
 B.check(r.ok, "the action ran a sync")
 B.check(shown:find("Nothing had changed on either side.", 1, true), shown)
+
+-- 7. A tag waits on the device, Reader got one too, and refuses to show the
+-- document (400): Reader's tag is not overwritten, the next sync has both.
+L.online = true
+L.open("doc_small_tools")
+B.control("POST", "/__set", { id = "doc_small_tools", fields = { tags = { "from Reader" }, notes = "Reader's note" } })
+L.record("doc_small_tools").edits = { tags = { "from the Kobo" }, note = "The Kobo's note" }
+config{ fail = { { path = "/api/v3/list/", method = "GET", status = 400, count = 1 } } }
+require("koboreadwise.sync_ui").send_now(B.plugin("koboreadwise"), "doc_small_tools")
+B.wait(function() return L.top_text() == "Not sent. It waits for the next Sync." end, 20, "the owner is told")
+local doc = (L.reader()).doc_small_tools
+B.eq(L.tag_names(doc), "from Reader")
+B.eq(doc.notes, "Reader's note")
+B.close_dialogs()
+B.close()
+L.online = false
+r = L.sync("9-shown-again")
+B.eq(L.problems(r), "")
+doc = (L.reader()).doc_small_tools
+B.eq(L.tag_names(doc), "from Reader, from the Kobo")
+B.eq(doc.notes, "On the Kobo:\nThe Kobo's note\n\nIn Reader:\nReader's note")
